@@ -142,6 +142,7 @@ h1, h2, p { margin: 0; }
 .media-cover:focus-visible { z-index: 1; outline-offset: -3px; }
 .media-cover img, .watch-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .media-cover .catalog-cover, .watch-cover .catalog-cover { object-position: center 32%; }
+.media-cover .steam-cover { position: absolute; inset: 0; }
 .media-cover img { transition: transform .22s ease; }
 .media-cover:hover img { transform: scale(1.035); }
 .cover-edit { display: grid; position: absolute; right: 9px; bottom: 9px; place-items: center; width: 32px; height: 32px; color: #e4e6fc; background: #131625db; border: 1px solid #cfd5fa45; border-radius: 8px; opacity: 0; }

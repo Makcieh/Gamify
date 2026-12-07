@@ -3,7 +3,7 @@ import { validateEntry } from "../public/entries.js";
 
 const timeout = () => AbortSignal.timeout(10000);
 
-async function providerJson(url, label, options = {}) {
+async function providerJson(url, label, { accessDeniedMessage, ...options } = {}) {
   let response;
   try {
     response = await fetch(url, { ...options, signal: timeout(), redirect: "error" });
@@ -11,6 +11,9 @@ async function providerJson(url, label, options = {}) {
     throw new RequestError(502, `${label} could not be reached. Try again in a moment.`);
   }
   if (response.status === 429) throw new RequestError(429, `${label} is rate limiting requests. Try again shortly.`);
+  if (accessDeniedMessage && (response.status === 401 || response.status === 403)) {
+    throw new RequestError(502, accessDeniedMessage);
+  }
   if (!response.ok) throw new RequestError(502, `${label} could not complete this request.`);
   try {
     return await response.json();
@@ -22,10 +25,10 @@ async function providerJson(url, label, options = {}) {
 export async function animeSearch(url) {
   const query = url.searchParams.get("q")?.trim() || "";
   if (query.length < 2 || query.length > 100) throw new RequestError(400, "Enter an anime title between 2 and 100 characters.");
-  const endpoint = new URL("https://api.jikan.moe/v4/anime");
+  const endpoint = new URL("https://api.tenrai.org/v1/anime");
   endpoint.search = new URLSearchParams({ q: query, limit: "10", sfw: "true" });
-  const { data } = await providerJson(endpoint, "Jikan");
-  if (!Array.isArray(data)) throw new RequestError(502, "Jikan returned an unreadable catalog.");
+  const { data } = await providerJson(endpoint, "Tenrai");
+  if (!Array.isArray(data)) throw new RequestError(502, "Tenrai returned an unreadable catalog.");
 
   const anime = [];
   for (const item of data) {
@@ -49,7 +52,9 @@ export async function steamLibrary(env) {
     key: env.STEAM_API_KEY,
     input_json: `{"steamid":${env.STEAM_ID},"include_appinfo":true,"include_played_free_games":true}`,
   });
-  const { response } = await providerJson(endpoint, "Steam");
+  const { response } = await providerJson(endpoint, "Steam", {
+    accessDeniedMessage: "Steam denied access. Check that STEAM_API_KEY is an active Steam Web API key and that Steam shares this account's Game Details.",
+  });
   if (!Array.isArray(response?.games)) {
     if (response?.game_count === 0) return json({ games: [] });
     throw new RequestError(422, "Steam did not share this library. Check the Steam ID and Game Details privacy settings.");

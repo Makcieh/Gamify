@@ -38,7 +38,12 @@ function sectionLink(category, label = "View all") {
 function artwork(entry) {
   if (artNames.has(entry.art)) return `<img src="/art/${entry.art}.jpg" alt="" draggable="false">`;
   if (entry.external?.cover) return `<img class="catalog-cover" src="${escapeHtml(entry.external.cover)}" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer">`;
-  return `<span class="art-placeholder" aria-hidden="true">${icon(sections[entry.category].icon)}</span>`;
+  const placeholder = `<span class="art-placeholder" aria-hidden="true">${icon(sections[entry.category].icon)}</span>`;
+  if (entry.category === "games" && entry.external?.source === "steam" && /^\d{1,10}$/.test(entry.external.id)) {
+    const cover = `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${entry.external.id}/header.jpg`;
+    return `${placeholder}<img class="steam-cover" src="${cover}" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer">`;
+  }
+  return placeholder;
 }
 
 function progress(value) {

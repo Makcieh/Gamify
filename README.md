@@ -28,7 +28,7 @@ In Playnite’s **Library Exporter Advanced** add-on, use English column headers
 
 ### Anime catalog
 
-Open **Anime Watchlist → Add a show** and search by title. Select a result to fill in the poster and episode count and add it as **Plan to watch**. A show whose total is unknown can still be added. Catalog search uses Jikan and needs no account or API key. **Enter manually** opens the regular form. [Jikan REST API](https://docs.api.jikan.moe/)
+Open **Anime Watchlist → Add a show** and search by title. Select a result to fill in the poster and episode count and add it as **Plan to watch**. A show whose total is unknown can still be added. Catalog search uses Tenrai and needs no account or API key. **Enter manually** opens the regular form. [Tenrai API](https://api.tenrai.org/documentation)
 
 ### MyAnimeList account
 

@@ -28,6 +28,10 @@ for (const element of document.querySelectorAll("[data-icon]")) {
   element.innerHTML = icon(element.dataset.icon);
 }
 
+main.addEventListener("error", ({ target }) => {
+  if (target.matches("img.steam-cover")) target.remove();
+}, true);
+
 document.querySelector(".skip-link").addEventListener("click", (event) => {
   event.preventDefault();
   main.focus();
