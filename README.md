@@ -1,0 +1,80 @@
+# Gamify
+
+Gamify is a personal dashboard built with HTML, CSS, and JavaScript. The game library tracks platforms and hours played. The anime watchlist tracks episode progress. Projects track deadlines, next actions, and completion. Search across all three sections from the header.
+
+## Run locally
+
+With Node.js installed, run `npm run dev` and open <http://127.0.0.1:4173>. On Windows PowerShell, `npm.cmd run dev` also works.
+
+The preview starts with editable sample entries and saves changes in your browser. The sample artwork lives in `public/art/`.
+
+## Import games and anime
+
+### Steam
+
+1. Get a [Steam Web API key](https://steamcommunity.com/dev/apikey) and the account’s 17-digit SteamID64. The account’s **Game Details** settings control what the API can read. [Steam library API](https://partner.steamgames.com/doc/webapi/IPlayerService/#GetOwnedGames)
+2. For local development, add the following to an untracked `.dev.vars` file and restart the preview. In production, protect the Worker with Cloudflare Access first. Then add `STEAM_API_KEY` as a Worker secret and `STEAM_ID` as a Worker variable. Use the Cloudflare dashboard under **Settings → Variables and Secrets**. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+   ```dotenv
+   STEAM_ID=YOUR_17_DIGIT_ID
+   STEAM_API_KEY=YOUR_STEAM_WEB_API_KEY
+   ```
+
+3. Open **Game Library → Import games → Sync Steam**. Run it again when you want fresh playtime. Games are matched by Steam App ID, and the refresh only changes hours reported by Steam.
+
+### Playnite
+
+In Playnite’s **Library Exporter Advanced** add-on, use English column headers and export your library as CSV. Include **Sources**, **Game Id**, **Time Played**, and **Completion Status** where available. In Gamify, choose **Game Library → Import games → Playnite CSV** and select the file. Playnite's **Time Played** column is interpreted as seconds. Reimporting refreshes any supplied playtime. Steam entries with a numeric Steam App ID in the CSV also match direct Steam imports. [Playnite export add-on](https://github.com/darklinkpower/PlayniteExtensionsCollection)
+
+### Anime catalog
+
+Open **Anime Watchlist → Add a show** and search by title. Select a result to fill in the poster and episode count and add it as **Plan to watch**. A show whose total is unknown can still be added. Catalog search uses Jikan and needs no account or API key. **Enter manually** opens the regular form. [Jikan REST API](https://docs.api.jikan.moe/)
+
+### MyAnimeList account
+
+MyAnimeList connectivity uses the Worker and D1. Apply the migrations below and enable Cloudflare Access before adding provider credentials. Register a MyAnimeList **Web** application with the exact redirect URI `https://YOUR_WORKER_HOST/api/mal/callback`. Configure `MAL_CLIENT_ID` and `MAL_REDIRECT_URI` as Worker variables and `MAL_CLIENT_SECRET` as a Worker secret. For a locally registered redirect, run Wrangler with D1 and put the matching settings in `.dev.vars`. [MyAnimeList application registration](https://myanimelist.net/apiconfig)
+
+Under **Anime Watchlist → MyAnimeList**, choose **Connect MyAnimeList**. Open an anime added from the catalog and choose **Send saved progress to MyAnimeList** to add or update its status and watched episode count on that account. This sends the saved progress for one show at a time.
+
+## Deploy to Cloudflare Workers
+
+1. Install Wrangler and sign in to your Cloudflare account.
+
+   ```powershell
+   npm install
+   npx wrangler login
+   npm run deploy
+   ```
+
+   Wrangler prints your Worker URL. The initial deployment uses the same browser storage as the local preview. [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)
+
+2. For private use, protect the app and its API with Cloudflare Access. In **Workers & Pages → your Worker → Access**, protect **All traffic** and allow your email address. Verify that a private browser window prompts for sign-in on both the homepage and `/api/entries`. [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker)
+
+3. To sync entries across devices, create a D1 database.
+
+   ```powershell
+   npx wrangler d1 create gamify-db
+   ```
+
+   Add the following top-level property to `wrangler.jsonc`, using the database ID from Wrangler. If Wrangler added a binding automatically, set its name to `DB`.
+
+   ```json
+   "d1_databases": [
+     {
+       "binding": "DB",
+       "database_name": "gamify-db",
+       "database_id": "YOUR_DATABASE_ID"
+     }
+   ]
+   ```
+
+4. Apply the migration and redeploy.
+
+   ```powershell
+   npx wrangler d1 migrations apply DB --remote
+   npm run deploy
+   ```
+
+   D1 starts with an empty workspace. Sample entries and edits from browser mode remain stored in their original browser. [Cloudflare D1 migrations](https://developers.cloudflare.com/d1/reference/migrations/)
+
+To test the D1 mode locally after adding the binding, run `npx wrangler d1 migrations apply DB --local` followed by `npm run dev:cloud`.

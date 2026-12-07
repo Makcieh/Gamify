@@ -1,0 +1,81 @@
+export const sections = {
+  games: {
+    label: "Game Library", singular: "game", icon: "gamepad",
+    statuses: { playing: "Playing", backlog: "Backlog", completed: "Completed", paused: "Paused" },
+    defaultStatus: "backlog",
+  },
+  anime: {
+    label: "Anime Watchlist", singular: "anime", icon: "play",
+    statuses: { watching: "Watching", planned: "Plan to watch", completed: "Completed", paused: "On hold" },
+    defaultStatus: "planned",
+  },
+  projects: {
+    label: "Projects", singular: "project", icon: "folder",
+    statuses: { in_progress: "In progress", planned: "Planned", blocked: "Blocked", completed: "Completed" },
+    defaultStatus: "planned",
+  },
+};
+
+export function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T12:00:00Z`);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+export function externalEntryId(external) {
+  return external ? `${external.source}-${external.id}` : undefined;
+}
+
+function externalDetails(value, category) {
+  if (!value || typeof value.id !== "string") return;
+  if (category === "games" && value.source === "steam" && /^\d{1,10}$/.test(value.id)) {
+    return { source: "steam", id: value.id };
+  }
+  if (category === "games" && value.source === "playnite" && /^[a-z0-9-]{1,48}$/.test(value.id)) {
+    return { source: "playnite", id: value.id };
+  }
+  if (category === "anime" && value.source === "mal" && /^\d{1,10}$/.test(value.id)) {
+    const details = { source: "mal", id: value.id };
+    if (typeof value.cover === "string" && /^https:\/\/cdn\.myanimelist\.net\/images\/anime\/[a-z0-9_/.-]+\.(?:jpg|jpeg|webp|png)$/i.test(value.cover)) {
+      details.cover = value.cover;
+    }
+    return details;
+  }
+}
+
+export function validateEntry(input) {
+  if (!input || !Object.hasOwn(sections, input.category)) return { error: "Choose a category." };
+  const { category, status } = input;
+  const title = typeof input.title === "string" ? input.title.trim() : "";
+  const notes = typeof input.notes === "string" ? input.notes.trim() : "";
+  if (!title || title.length > 100) return { error: "Enter a title up to 100 characters." };
+  if (!Object.hasOwn(sections[category].statuses, status)) return { error: "Choose a valid status." };
+  if (notes.length > 2000) return { error: "Keep notes under 2,001 characters." };
+
+  const entry = { category, status, title, notes };
+  const external = externalDetails(input.external, category);
+  if (input.external && !external) return { error: "This entry has an invalid catalog ID." };
+  if (external) entry.external = external;
+  if (category === "games") {
+    const { hours } = input;
+    const platform = typeof input.platform === "string" ? input.platform.trim() : "";
+    if (platform.length > 50) return { error: "Keep the platform under 51 characters." };
+    if (!Number.isFinite(hours) || hours < 0 || hours > 100000) return { error: "Enter valid hours played." };
+    return { entry: { ...entry, platform, hours } };
+  }
+  if (category === "anime") {
+    const { watched, total } = input;
+    if (!Number.isInteger(watched) || watched < 0 || watched > 10000) return { error: "Enter a valid episode count." };
+    if (total !== null && (!Number.isInteger(total) || total < 1 || total > 10000 || total < watched)) {
+      return { error: "Total episodes must be at least the number watched." };
+    }
+    return { entry: { ...entry, watched, total } };
+  }
+
+  const { dueDate, progress } = input;
+  const nextAction = typeof input.nextAction === "string" ? input.nextAction.trim() : "";
+  if (dueDate !== "" && (typeof dueDate !== "string" || !validDate(dueDate))) return { error: "Enter a valid due date." };
+  if (!Number.isInteger(progress) || progress < 0 || progress > 100) return { error: "Enter a whole percentage from 0 to 100." };
+  if (nextAction.length > 160) return { error: "Keep the next action under 161 characters." };
+  return { entry: { ...entry, dueDate, progress: status === "completed" ? 100 : progress, nextAction } };
+}

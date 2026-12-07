@@ -1,0 +1,5 @@
+CREATE TABLE entries (
+  id TEXT PRIMARY KEY NOT NULL,
+  data TEXT NOT NULL CHECK (json_valid(data)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
