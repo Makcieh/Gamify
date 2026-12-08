@@ -36,10 +36,10 @@ function addButton(category, label = `Add ${sections[category].singular}`) {
 }
 
 function openButton(entry, content, className, label = "") {
-  return `<button type="button" class="${className}" data-action="edit" data-id="${escapeHtml(entry.id)}"${label ? ` aria-label="${escapeHtml(label)}"` : ""}>${content}</button>`;
+  return `<button type="button" class="${className}" data-action="preview" data-id="${escapeHtml(entry.id)}"${label ? ` aria-label="${escapeHtml(label)}"` : ""}>${content}</button>`;
 }
 
-function artwork(entry) {
+export function artwork(entry) {
   if (artNames.has(entry.art)) return `<img src="/art/${entry.art}.jpg" alt="" draggable="false">`;
   const placeholder = `<span class="art-placeholder" aria-hidden="true">${icon(sections[entry.category].icon)}</span>`;
   const appId = steamAppId(entry);
@@ -76,7 +76,80 @@ function entryTags(entry) {
   return `<div class="entry-tags">${entry.tags.map((tag) => `<span class="entry-tag">${escapeHtml(tag)}</span>`).join("")}</div>`;
 }
 
-function gameCard(entry) {
+export function coverTint(entry) {
+  return Array.from(entry.id || entry.title).reduce((index, character) => (index * 31 + character.codePointAt(0)) % 6, 0);
+}
+
+function mediaCard(entry, meta, { bar = "", alert = "", details = "", expanded = false, detailsLabel = "Details" } = {}) {
+  return `<article class="media-card ${entry.category === "games" ? "game" : "anime"}-card" data-cover-tint="${coverTint(entry)}">
+    ${openButton(entry, `
+      <span class="media-cover">${artwork(entry)}</span>
+      <span class="media-body">
+        <span class="media-top"><strong title="${escapeHtml(entry.title)}">${escapeHtml(entry.title)}</strong>${statusPill(entry)}</span>
+        ${bar}<span class="media-meta">${meta}</span>${alert}
+      </span>`, "entry-name media-card-open")}
+    ${details ? `<details class="media-details" data-entry-details="${escapeHtml(entry.id)}"${expanded ? " open" : ""}>
+      <summary aria-label="${detailsLabel} for ${escapeHtml(entry.title)}"><span>${detailsLabel}</span>${icon("chevrondown")}</summary>
+      <div class="media-extras">${details}</div>
+    </details>` : ""}
+  </article>`;
+}
+
+export const quickStatuses = {
+  games: ["playing", "backlog", "completed", "paused"],
+  anime: ["watching", "planned", "completed", "paused"],
+  projects: ["planned", "in_progress", "blocked", "completed"],
+};
+
+export function entryPreview(entry) {
+  const { category, status } = entry;
+  const section = sections[category];
+  const rating = Number.isInteger(entry.rating) ? `${entry.rating} / 10` : "Not rated";
+  const statuses = [...new Set([...quickStatuses[category], status])];
+  const needsBlocker = category === "projects" && !entry.blocker?.trim();
+  let stats;
+  let meta;
+  if (category === "games") {
+    const hours = gameHours(entry);
+    const lastPlayed = Date.parse(entry.lastPlayedAt);
+    meta = [entry.platform || "Platform unspecified", Number.isFinite(lastPlayed) && `Last played ${playedDate.format(lastPlayed)}`];
+    stats = [["Hours played", hours === null ? "Unknown" : `${number.format(hours)} h`], ["Rating", rating], ["Replays", entry.replayCount ?? 0]];
+  } else if (category === "anime") {
+    meta = [[entry.season, entry.year].filter(Boolean).join(" "), entry.studio, entry.airing && `Airing${entry.releaseWeekday ? ` ${entry.releaseWeekday}` : ""}`];
+    stats = [["Episodes watched", episodeCount(entry).replace(/ episodes(?: watched)?$/, "")], ["Rating", rating], ["Rewatches", entry.rewatchCount ?? 0]];
+  } else {
+    const due = projectDueDate(entry);
+    const amount = projectProgress(entry);
+    const tasks = entry.tasks ?? [];
+    meta = [entry.nextAction, due && `Due ${shortDate.format(new Date(due))}`, entry.archived && "Archived"];
+    stats = [["Progress", amount === null ? "Unknown" : `${amount}%`], ["Subtasks", `${tasks.filter(({ done }) => done).length} / ${tasks.length}`],
+      ["Priority", projectPriorities[entry.priority] || projectPriorities.medium]];
+  }
+  const description = meta.filter(Boolean).join(" · ");
+  const hint = entry.archived ? "Restore this project in Edit details to change its status."
+    : needsBlocker ? "Add a blocker in Edit details to mark this project as blocked." : "";
+  return `<div class="entry-preview-cover preview-${category}" data-cover-tint="${coverTint(entry)}">
+    ${category === "projects" ? icon("folder") : artwork(entry)}
+    <button class="icon-button" type="button" data-preview-close aria-label="Close preview" autofocus>${icon("x")}</button>
+  </div>
+  <div class="entry-preview-body">
+    <div class="entry-preview-heading"><h2 id="entry-preview-title">${escapeHtml(entry.title)}</h2>${statusPill(entry)}</div>
+    ${description ? `<p class="entry-preview-meta">${escapeHtml(description)}</p>` : ""}
+    <dl class="entry-preview-stats">${stats.map(([label, value]) =>
+      `<div><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>`).join("")}</dl>
+    <section class="entry-quick-status" aria-labelledby="entry-quick-status-title">
+      <h3 id="entry-quick-status-title">Quick status</h3>
+      <div>${statuses.map((option) => `<button class="button secondary" type="button" data-preview-status="${option}"
+        aria-pressed="${option === status}"${option !== status && (entry.archived || (option === "blocked" && needsBlocker)) ? " disabled" : ""}>${section.statuses[option]}</button>`).join("")}</div>
+      ${hint ? `<p>${hint}</p>` : ""}
+    </section>
+    <section class="entry-preview-notes" aria-labelledby="entry-preview-notes-title">
+      <h3 id="entry-preview-notes-title">Notes</h3><p>${escapeHtml(entry.notes || "No notes yet.")}</p>
+    </section>
+  </div>`;
+}
+
+function gameCard(entry, expanded) {
   const hours = gameHours(entry);
   const lastPlayed = Date.parse(entry.lastPlayedAt);
   const tracking = [
@@ -85,23 +158,15 @@ function gameCard(entry) {
     ...[["Started", entry.startDate], ["Finished", entry.finishDate]].map(([label, date]) =>
       validDate(date) ? `<span>${label} <time datetime="${date}">${trackingDate.format(new Date(date))}</time></span>` : ""),
   ].join("");
-  const stale = isStaleGame(entry, new Date());
-  return `
-    <article class="media-card game-card">
-      ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
-      <div class="media-body">
-        <div class="media-top">
-          ${openButton(entry, escapeHtml(entry.title), "entry-name")}
-          ${statusPill(entry)}
-        </div>
-        <div class="media-meta"><span>${escapeHtml(entry.platform || "Platform unspecified")}</span><span>${icon("clock")}${hours === null ? "Playtime unknown" : `${number.format(hours)} h played`}</span></div>
-        ${Number.isFinite(lastPlayed) ? `<div class="media-meta">Last played <time datetime="${escapeHtml(entry.lastPlayedAt)}">${playedDate.format(lastPlayed)}</time></div>` : ""}
-        ${tracking ? `<div class="game-tracking">${tracking}</div>` : ""}
-        ${entry.notes ? `<p class="game-notes">${escapeHtml(entry.notes)}</p>` : ""}
-        ${entryTags(entry)}
-        ${stale ? `<span class="game-stale" title="No recorded play activity for more than ${staleGameDays} days">Inactive ${staleGameDays}+ days</span>` : ""}
-      </div>
-    </article>`;
+  const meta = `${escapeHtml(entry.platform || "Platform unspecified")} · ${hours === null ? "Playtime unknown" : `${number.format(hours)} h played`}`;
+  const details = [
+    Number.isFinite(lastPlayed) ? `<p class="media-meta">Last played <time datetime="${escapeHtml(entry.lastPlayedAt)}">${playedDate.format(lastPlayed)}</time></p>` : "",
+    tracking ? `<div class="game-tracking">${tracking}</div>` : "",
+    entry.notes ? `<p class="game-notes">${escapeHtml(entry.notes)}</p>` : "",
+    entryTags(entry),
+  ].join("");
+  const alert = isStaleGame(entry, new Date()) ? `<span class="game-stale" title="No recorded play activity for more than ${staleGameDays} days">Inactive ${staleGameDays}+ days</span>` : "";
+  return mediaCard(entry, meta, { details, expanded, alert });
 }
 
 function airingInfo(entry, canAdvance, state) {
@@ -119,7 +184,7 @@ function airingInfo(entry, canAdvance, state) {
   </div>`;
 }
 
-function animeCard(entry, airingState, now) {
+function animeCard(entry, airingState, now, expanded) {
   const watched = episodesWatched(entry);
   const limit = entry.total === null ? 10000 : episodeTotal(entry);
   const validProgress = watched !== null && limit !== null && watched <= limit;
@@ -135,25 +200,20 @@ function animeCard(entry, airingState, now) {
       `<span>${label} <time datetime="${date}">${trackingDate.format(new Date(date))}</time></span>`);
   const id = escapeHtml(entry.id);
   const title = escapeHtml(entry.title);
-  return `
-    <article class="media-card anime-card">
-      ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
-      <div class="media-body">
-        <div class="media-top">${openButton(entry, escapeHtml(entry.title), "entry-name")}${statusPill(entry)}</div>
-        ${episodesProgress(entry)}
-        <div class="episode-controls">
-          ${validProgress ? `<button class="button secondary episode-button" type="button" data-action="rewind" data-id="${id}" aria-label="Remove one episode for ${title}"${watched > 0 ? "" : " disabled"}>−</button>` : ""}
-          <button class="button secondary episode-button" type="button" data-action="set-episodes" data-id="${id}" aria-label="Set episode progress for ${title}. ${episodeCount(entry)}">${episodeCount(entry)}</button>
-          ${validProgress ? `<button class="button secondary episode-button" type="button" data-action="advance" data-id="${id}" aria-label="Log one episode for ${title}"${canAdvance ? "" : " disabled"}>${icon("plus")} Episode</button>` : ""}
-        </div>
-        ${fields.length ? `<div class="game-tracking">${fields.map((field) => `<span>${field}</span>`).join("")}</div>` : ""}
-        ${dates.length ? `<div class="game-tracking">${dates.join("")}</div>` : ""}
-        ${entry.notes ? `<p class="game-notes">${escapeHtml(entry.notes)}</p>` : ""}
-        ${entryTags(entry)}
-        ${airingInfo(entry, canAdvance, airingState)}
-        ${isStaleAnime(entry, now) ? `<span class="game-stale">Inactive ${staleAnimeDays}+ days</span>` : ""}
-      </div>
-    </article>`;
+  const airing = entry.airing ? `Airing${entry.releaseWeekday ? ` ${escapeHtml(entry.releaseWeekday)}` : ""}` : "";
+  const meta = [episodeCount(entry), airing || escapeHtml(entry.genres?.[0])].filter(Boolean).join(" · ");
+  const details = `<div class="episode-controls">
+    ${validProgress ? `<button class="button secondary episode-button" type="button" data-action="rewind" data-id="${id}" aria-label="Remove one episode for ${title}"${watched > 0 ? "" : " disabled"}>−</button>` : ""}
+    <button class="button secondary episode-button" type="button" data-action="set-episodes" data-id="${id}" aria-label="Set episode progress for ${title}. ${episodeCount(entry)}">${episodeCount(entry)}</button>
+    ${validProgress ? `<button class="button secondary episode-button" type="button" data-action="advance" data-id="${id}" aria-label="Log one episode for ${title}"${canAdvance ? "" : " disabled"}>${icon("plus")} Episode</button>` : ""}
+  </div>
+  ${fields.length ? `<div class="game-tracking">${fields.map((field) => `<span>${field}</span>`).join("")}</div>` : ""}
+  ${dates.length ? `<div class="game-tracking">${dates.join("")}</div>` : ""}
+  ${entry.notes ? `<p class="game-notes">${escapeHtml(entry.notes)}</p>` : ""}
+  ${entryTags(entry)}
+  ${airingInfo(entry, canAdvance, airingState)}`;
+  const alert = isStaleAnime(entry, now) ? `<span class="game-stale">Inactive ${staleAnimeDays}+ days</span>` : "";
+  return mediaCard(entry, meta, { bar: episodesProgress(entry), details, expanded, alert, detailsLabel: "Episodes" });
 }
 
 function projectDate(entry, now) {
@@ -166,7 +226,7 @@ function projectDate(entry, now) {
     <time datetime="${due}" title="${due}">${shortDate.format(new Date(`${due}T00:00:00Z`))}</time></span>`;
 }
 
-function projectDetails(entry, now) {
+function projectDetails(entry, now, compact = false) {
   const priority = Object.hasOwn(projectPriorities, entry.priority) ? entry.priority : "medium";
   const links = Object.entries(projectLinkTypes).map(([key, label]) => {
     const url = projectLink(entry.links?.[key]);
@@ -174,13 +234,15 @@ function projectDetails(entry, now) {
     return url ? `<a href="${escapeHtml(url)}" class="icon-button" target="_blank" rel="noopener noreferrer"
       aria-label="${label} for ${escapeHtml(entry.title)}" title="${label}">${icon(type)}</a>` : "";
   }).join("");
+  const priorityLabel = `${projectPriorities[priority]} priority`;
+  const stale = isStaleProject(entry, now) ? `<span class="game-stale">Inactive ${staleProjectDays}+ days</span>` : "";
   return `
-    ${entry.nextAction ? `<p>${escapeHtml(entry.nextAction)}</p>` : ""}
+    ${compact ? `<p>${entry.nextAction ? `${escapeHtml(entry.nextAction)} · ` : ""}${priorityLabel}</p>`
+      : entry.nextAction ? `<p>${escapeHtml(entry.nextAction)}</p>` : ""}
     ${entry.status === "blocked" && entry.blocker ? `<p class="project-blocker">${escapeHtml(entry.blocker)}</p>` : ""}
-    <div class="project-badges">
-      <span class="project-priority priority-${priority}">${projectPriorities[priority]} priority</span>
-      ${isStaleProject(entry, now) ? `<span class="game-stale">Inactive ${staleProjectDays}+ days</span>` : ""}
-    </div>
+    ${!compact || stale ? `<div class="project-badges">
+      ${compact ? "" : `<span class="project-priority priority-${priority}">${priorityLabel}</span>`}${stale}
+    </div>` : ""}
     ${entryTags(entry)}
     ${links ? `<div class="project-links">${links}</div>` : ""}`;
 }
@@ -189,15 +251,14 @@ function projectRow(entry, now) {
   const percent = projectProgress(entry);
   return `
     <article class="project-row">
-      <span class="project-icon">${icon("folder")}</span>
+      <span class="project-icon" aria-hidden="true">${icon("folder")}</span>
       <div class="project-text">
         ${openButton(entry, escapeHtml(entry.title), "entry-name")}
-        ${projectDetails(entry, now)}
+        ${projectDetails(entry, now, true)}
       </div>
       ${statusPill(entry)}
       <div class="project-progress">${percent === null ? "<span>Unknown</span>" : `${progress(percent)}<span>${percent}%</span>`}</div>
       <div class="project-date">${projectDate(entry, now)}</div>
-      ${openButton(entry, icon("edit"), "icon-button row-edit", `Edit ${entry.title}`)}
     </article>`;
 }
 
@@ -350,7 +411,7 @@ export function dashboard(entries, now = new Date(), displayName = "") {
     </section>`;
 }
 
-function listToolbar(category, entries, options, resultCount, expanded, total = entries.length) {
+function listToolbar(category, entries, options, statusControls, resultCount, expanded, total) {
   const config = listOptions[category];
   const panelId = `list-filters-${category}`;
   const chips = [];
@@ -378,15 +439,16 @@ function listToolbar(category, entries, options, resultCount, expanded, total = 
   return `
     <div class="list-tools" data-list-tools="${category}">
       <div class="list-toolbar">
-        <label class="list-sort">Sort
-          <span class="select-wrap"><select data-list-sort>
+        ${statusControls}
+        <div class="list-order">
+          <span class="list-sort select-wrap"><select data-list-sort aria-label="Sort">
             ${Object.entries(config.sorts).map(([key, sort]) => `<option value="${key}"${options.sort === key ? " selected" : ""}>${sort.label}</option>`).join("")}
           </select>${icon("chevrondown")}</span>
-        </label>
-        <button class="button secondary" type="button" data-list-direction aria-label="${ascending ? "Ascending" : "Descending"} order. Switch to ${ascending ? "descending" : "ascending"}">
-          <span aria-hidden="true">${ascending ? "↑" : "↓"}</span> ${ascending ? "Ascending" : "Descending"}
-        </button>
-        <button class="button secondary" type="button" data-toggle-list-filters aria-expanded="${expanded}" aria-controls="${panelId}">Filters${icon("chevrondown")}</button>
+          <button class="button secondary" type="button" data-list-direction aria-label="${ascending ? "Ascending" : "Descending"} order. Switch to ${ascending ? "descending" : "ascending"}">
+            <span aria-hidden="true">${ascending ? "↑" : "↓"}</span> ${ascending ? "Ascending" : "Descending"}
+          </button>
+          <button class="button secondary" type="button" data-toggle-list-filters aria-expanded="${expanded}" aria-controls="${panelId}">Filters${icon("chevrondown")}</button>
+        </div>
         <p class="list-count" role="status">${resultCount} of ${total} ${total === 1 ? "entry" : "entries"}</p>
       </div>
       <div class="list-filter-panel" id="${panelId}"${expanded ? "" : " hidden"}>${fields.join("")}</div>
@@ -399,7 +461,7 @@ function listToolbar(category, entries, options, resultCount, expanded, total = 
     </div>`;
 }
 
-export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false, airingResults) {
+export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false, airingResults, expandedCards) {
   const details = sections[category];
   const entries = allEntries.filter((entry) => entry.category === category);
   const options = [["all", "All entries"], ...Object.entries(details.statuses)];
@@ -414,7 +476,10 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
   if (visible.length) {
     content = category === "projects" ? (view === "board" ? projectBoard(visible, now)
       : `<div class="project-list">${visible.map((entry) => projectRow(entry, now)).join("")}</div>`)
-      : `<div class="media-grid">${visible.map((entry) => category === "anime" ? animeCard(entry, airingResults?.get(entry.id), now) : gameCard(entry)).join("")}</div>`;
+      : `<div class="media-grid">${visible.map((entry) => {
+        const expanded = expandedCards?.has(entry.id);
+        return category === "anime" ? animeCard(entry, airingResults?.get(entry.id), now, expanded) : gameCard(entry, expanded);
+      }).join("")}</div>`;
   }
   const integration = {
     games: ["import-games", "Import games"],
@@ -429,15 +494,15 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
     ${[["list", "List"], ["board", "Kanban board"]].map(([id, label]) =>
       `<button class="button secondary" type="button" aria-pressed="${view === id}" data-project-view="${id}">${label}</button>`).join("")}
   </div>` : "";
-  return `
-    <div class="page-heading category-heading"><div><h1>${details.label}</h1><p>${pageCopy[category]}</p></div><div class="category-actions">
-      ${projectViews}${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
-    </div></div>
-    <div class="filters" aria-label="Filter by status">${options.map(([id, label]) =>
+  const statusControls = `<div class="filters" role="group" aria-label="Filter by status">${options.map(([id, label]) =>
       `<button class="filter${!archived && status === id ? " selected" : ""}" type="button" aria-pressed="${!archived && status === id}" data-filter="${id}">${label}</button>`
     ).join("")}${category === "projects" ? `<button class="filter${archived ? " selected" : ""}" type="button"
-      aria-pressed="${archived}" data-project-archive>Archived</button>` : ""}</div>
-    ${listToolbar(category, entries, preferences, visible.length, filtersExpanded, count)}
+      aria-pressed="${archived}" data-project-archive>Archived</button>` : ""}</div>`;
+  return `
+    <div class="page-heading category-heading library-heading"><div><h1>${details.label}</h1><p>${pageCopy[category]}</p></div><div class="category-actions">
+      ${projectViews}${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
+    </div></div>
+    ${listToolbar(category, entries, preferences, statusControls, visible.length, filtersExpanded, count)}
     ${content}`;
 }
 
@@ -452,6 +517,6 @@ export function searchPage(entries, query) {
     ${matched.length ? `<div class="project-list">${matched.map((entry) =>
       `<article class="search-row"><span class="project-icon">${icon(sections[entry.category].icon)}</span><div>
         ${openButton(entry, escapeHtml(entry.title), "entry-name")}<p>${sections[entry.category].label}</p>${entryTags(entry)}
-      </div>${statusPill(entry)}${openButton(entry, icon("chevron"), "icon-button row-edit", `Edit ${entry.title}`)}</article>`
+      </div>${statusPill(entry)}${openButton(entry, icon("chevron"), "icon-button row-edit", `Preview ${entry.title}`)}</article>`
     ).join("")}</div>` : emptyState("No matching entries", "search", '<button class="button secondary" type="button" data-action="clear-search">Clear search</button>')}`;
 }

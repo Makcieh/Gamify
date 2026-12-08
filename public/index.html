@@ -71,10 +71,19 @@
       </div>
     </div>
 
+    <dialog id="entry-preview" class="entry-preview" aria-labelledby="entry-preview-title">
+      <div id="entry-preview-content"></div>
+      <p id="entry-preview-message" class="entry-preview-message" role="status" hidden></p>
+      <div class="entry-preview-actions">
+        <button class="button primary" type="button" data-preview-edit>Edit details</button>
+        <button class="button secondary" type="button" data-preview-close>Close</button>
+      </div>
+    </dialog>
     <dialog id="editor" aria-labelledby="editor-title">
       <form id="entry-form">
         <div class="dialog-header">
-          <h2 id="editor-title">Add entry</h2>
+          <span id="editor-thumb" hidden></span>
+          <div class="editor-heading"><small id="editor-kicker" hidden>Editing</small><h2 id="editor-title">Add entry</h2></div>
           <button class="icon-button" type="button" data-action="close" aria-label="Close editor"><span data-icon="x"></span></button>
         </div>
         <div id="editor-fields" class="dialog-fields"></div>
@@ -84,7 +93,7 @@
         </div>
         <p class="form-error" id="form-error" role="alert" hidden></p>
         <div class="dialog-actions">
-          <button class="button danger" type="button" data-action="delete" id="delete-entry" hidden>Delete entry</button>
+          <button class="button danger" type="button" data-action="delete" id="delete-entry" hidden>Delete</button>
           <div class="dialog-save">
             <button class="button secondary" type="button" data-action="close">Cancel</button>
             <button class="button primary" type="submit" id="save-entry">Save entry</button>

@@ -17,15 +17,20 @@ import { listOptions, normalizeListOptions } from "./list-options.js";
 import { applyMalImport, prepareMalImport } from "./mal-import.js";
 import { setupProjectBoard } from "./project-board.js";
 import { projectFields, readProjectFields, setupProjectEditor } from "./project-editor.js";
+import { buildDetailEditor } from "./detail-editor.js";
 import { projectAction, projectStatuses, sameProjectVersion } from "./project-tracking.js";
 import { applySteamSync, prepareSteamSync } from "./steam-sync.js";
-import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
+import { categoryPage, dashboard, entryPreview, escapeHtml, searchPage } from "./views.js";
 import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
 import { createBrowserWorkspace } from "./workspace-repository.js";
 
 const listOptionsKey = "gamify.list-options.v1";
 const main = document.querySelector("#main");
 const search = document.querySelector("#search");
+const preview = document.querySelector("#entry-preview");
+const previewContent = preview.querySelector("#entry-preview-content");
+const previewMessage = preview.querySelector("#entry-preview-message");
+const previewEdit = preview.querySelector("[data-preview-edit]");
 const editor = document.querySelector("#editor");
 const form = document.querySelector("#entry-form");
 const fields = document.querySelector("#editor-fields");
@@ -48,6 +53,8 @@ let syncStatus;
 let scope = 0;
 let preferenceKey = listOptionsKey;
 let savedListOptions = readListOptions();
+let previewEntry;
+let previewTrigger;
 let editing = null;
 let editingTags = [];
 let busy = false;
@@ -59,7 +66,7 @@ for (const element of document.querySelectorAll("[data-icon]")) {
   element.innerHTML = icon(element.dataset.icon);
 }
 
-main.addEventListener("error", ({ target }) => {
+function recoverCover({ target }) {
   if (target.matches("img.catalog-cover")) {
     target.remove();
     return;
@@ -72,7 +79,11 @@ main.addEventListener("error", ({ target }) => {
   } else {
     target.remove();
   }
-}, true);
+}
+
+main.addEventListener("error", recoverCover, true);
+preview.addEventListener("error", recoverCover, true);
+editor.addEventListener("error", recoverCover, true);
 
 document.querySelector(".skip-link").addEventListener("click", (event) => {
   event.preventDefault();
@@ -163,8 +174,22 @@ function applyChange(items, id, value) {
   return value ? items.map((entry) => entry.id === id ? value : entry) : items.filter((entry) => entry.id !== id);
 }
 
-async function persist(id, value) {
+function statusUpdateInput(original, status) {
+  if (!original) throw new Error("This entry was removed.");
+  const { entry, error } = validateEntry({ ...original, status });
+  if (error) throw new Error(error);
+  if (entry.category === "projects") entry.expectedUpdatedAt = original.updatedAt ?? null;
+  if (entry.category === "games") entry.expectedHours = original.hours;
+  return entry;
+}
+
+async function persist(id, value, { statusOnly = false } = {}) {
   if (mode === "cloud") {
+    if (statusOnly) {
+      const original = (await getWorkspace()).entries.find((entry) => entry.id === id);
+      if (original?.status === value.status) return;
+      value = statusUpdateInput(original, value.status);
+    }
     const method = value ? (id ? "PATCH" : "POST") : "DELETE";
     const options = { method };
     if (value) {
@@ -186,19 +211,21 @@ async function persist(id, value) {
     const index = current.entries.findIndex((entry) => entry.id === id);
     if (id && index === -1) throw new Error("This entry was removed in another tab.");
     const original = current.entries[index];
-    const newId = externalEntryId(value?.external);
+    if (statusOnly && original.status === value.status) return current;
+    const input = statusOnly ? statusUpdateInput(original, value.status) : value;
+    const newId = externalEntryId(input?.external);
     if (!id && newId && current.entries.some((entry) => entry.id === newId)) throw new Error("This title is already in your library.");
-    let data = value;
-    if (value?.category === "anime") data = saveAnime(original, value, new Date());
-    if (value?.category === "projects") {
-      if (original && !sameProjectVersion(original, value.expectedUpdatedAt)) {
+    let data = input;
+    if (input?.category === "anime") data = saveAnime(original, input, new Date());
+    if (input?.category === "projects") {
+      if (original && !sameProjectVersion(original, input.expectedUpdatedAt)) {
         throw new Error("This project changed. Reopen it to see the latest details.");
       }
-      data = saveProject(original, value, new Date());
+      data = saveProject(original, input, new Date());
     }
     let stored = data && { ...(data.category === "projects" ? {} : original), ...data, id: id || newId || crypto.randomUUID() };
     if (stored?.category === "games") {
-      if (original && value.expectedHours !== undefined && original.hours !== value.expectedHours) {
+      if (original && input.expectedHours !== undefined && original.hours !== input.expectedHours) {
         throw new Error("This game changed. Reopen it to see the latest playtime.");
       }
       // Form validation supplies empty history for new records; edits keep the saved history.
@@ -207,9 +234,9 @@ async function persist(id, value) {
       stored = recordGameHours(original, game, localDate(new Date()));
     }
     if (stored && recordsGameActivity(original, stored)) stored.activityAt = new Date().toISOString();
-    if (!value) deleted = { entry: original, index };
+    if (!input) deleted = { entry: original, index };
     return { ...current, entries: applyChange(current.entries, id, stored) };
-  });
+  }, statusOnly ? { wait: true } : undefined);
   return deleted;
 }
 
@@ -312,6 +339,7 @@ async function addAnime(item) {
 }
 
 function render() {
+  refreshEntryPreview();
   const page = currentPage();
   const workspaceRoute = isWorkspacePage(page);
   if (!mode && workspaceRoute) return;
@@ -325,6 +353,9 @@ function render() {
   const toolbar = main.querySelector("[data-list-tools]");
   const filtersExpanded = toolbar?.dataset.listTools === page
     && toolbar.querySelector("[data-toggle-list-filters]").getAttribute("aria-expanded") === "true";
+  const expandedCards = toolbar?.dataset.listTools === page
+    ? new Set([...main.querySelectorAll("[data-entry-details][open]")].map((details) => details.dataset.entryDetails))
+    : undefined;
   for (const link of document.querySelectorAll("[data-nav]")) {
     if (!query && link.dataset.nav === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -351,7 +382,7 @@ function render() {
   }
   main.innerHTML = query ? searchPage(entries, query)
     : page === "dashboard" ? dashboard(entries, new Date(), dashboardName)
-      : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults);
+      : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults, expandedCards);
 }
 
 let activeAccount;
@@ -504,11 +535,108 @@ function addEditorTag() {
   input.focus();
 }
 
-function openEditor(category, entry, trigger) {
-  editing = entry || null;
+function setPreviewMessage(message = "", error = false) {
+  previewMessage.hidden = !message;
+  previewMessage.textContent = message;
+  previewMessage.classList.toggle("is-error", error);
+}
+
+function refreshEntryPreview() {
+  if (!preview.open || busy) return;
+  const latest = entries.find(({ id }) => id === previewEntry?.id);
+  if (!latest) {
+    preview.close();
+    return;
+  }
+  if (sameValue(previewEntry, latest)) return;
+  const focused = document.activeElement;
+  const status = focused?.dataset.previewStatus;
+  const closeFocused = previewContent.contains(focused) && focused.hasAttribute("data-preview-close");
+  previewEntry = latest;
+  previewContent.innerHTML = entryPreview(latest);
+  if (status || closeFocused) {
+    (previewContent.querySelector(status ? `[data-preview-status="${status}"]:enabled` : "[data-preview-close]") || previewEdit).focus();
+  }
+}
+
+function openEntryPreview(entry, trigger) {
+  previewEntry = entry;
+  previewTrigger = trigger;
+  previewContent.innerHTML = entryPreview(entry);
+  previewContent.removeAttribute("aria-busy");
+  previewEdit.disabled = false;
+  setPreviewMessage();
+  preview.showModal();
+}
+
+function previewReturnTarget() {
+  if (previewTrigger?.isConnected) return previewTrigger;
+  return main.querySelector(`.entry-name[data-id="${CSS.escape(previewEntry?.id ?? "")}"]`)
+    || main.querySelector('.filter[aria-pressed="true"]') || main;
+}
+
+preview.addEventListener("close", () => {
+  if (preview.open) return;
+  if (!editor.open) previewReturnTarget().focus();
+  previewEntry = undefined;
+  previewTrigger = undefined;
+});
+
+preview.addEventListener("click", async (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  if (button.hasAttribute("data-preview-close")) {
+    preview.close();
+    return;
+  }
+  const entry = entries.find(({ id }) => id === previewEntry?.id);
+  if (!entry || busy) return;
+  if (button === previewEdit) {
+    const trigger = previewReturnTarget();
+    preview.close();
+    openEditor(entry.category, entry, trigger);
+    return;
+  }
+  const status = button.dataset.previewStatus;
+  if (!status || status === entry.status) return;
+
+  const generation = scope;
+  busy = true;
+  previewEdit.disabled = true;
+  previewContent.setAttribute("aria-busy", "true");
+  for (const option of previewContent.querySelectorAll("[data-preview-status]")) option.setAttribute("aria-disabled", "true");
+  setPreviewMessage("Saving status…");
+  let failure;
+  try {
+    await persist(entry.id, { status }, { statusOnly: true });
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (generation === scope) {
+      busy = false;
+      previewEdit.disabled = false;
+      previewContent.removeAttribute("aria-busy");
+      for (const option of previewContent.querySelectorAll("[data-preview-status]")) option.removeAttribute("aria-disabled");
+      render();
+      if (preview.open && previewEntry?.id === entry.id) {
+        setPreviewMessage(failure ? failure.message : "Status updated.", Boolean(failure));
+      } else {
+        notify(failure ? failure.message : "Status updated");
+      }
+    }
+  }
+});
+
+function openEditor(category, entry, trigger, { original = entry, full = false } = {}) {
+  editing = original || null;
   editingTags = [...(entry?.tags ?? [])];
   returnFocus = trigger;
-  document.querySelector("#editor-title").textContent = entry ? `Edit ${sections[category].singular}` : "Add entry";
+  const simplified = Boolean(entry) && !full;
+  editor.classList.toggle("detail-editor", simplified);
+  document.querySelector("#editor-title").textContent = entry ? entry.title : "Add entry";
+  document.querySelector("#editor-thumb").hidden = !simplified;
+  document.querySelector("#editor-kicker").hidden = !simplified;
+  document.querySelector("#save-entry").textContent = entry ? "Save" : "Save entry";
   document.querySelector("#delete-entry").hidden = !entry;
   document.querySelector("#mal-entry-actions").hidden = mode !== "cloud" || entry?.external?.source !== "mal";
   malEntryResult.hidden = true;
@@ -529,9 +657,19 @@ function openEditor(category, entry, trigger) {
     </div>`;
   renderEditorTags();
   refreshProjectEditor();
+  if (simplified) buildDetailEditor(form, fields, entry, entries, {
+    getTags: () => editingTags,
+    setTags: (tags) => { editingTags = normalizeTags(tags); renderEditorTags(); },
+    showError: setFormError,
+    openFull: (name) => {
+      const draft = { ...entry, ...readForm(), tags: [...editingTags] };
+      openEditor(category, draft, trigger, { original, full: true });
+      (name === "tasks" ? fields.querySelector("[data-add-project-task]") : form.elements.namedItem(name))?.focus();
+    },
+  });
   setFormError();
   editor.showModal();
-  form.elements.title.focus();
+  (simplified ? fields.querySelector('[data-status][aria-pressed="true"]') : form.elements.title)?.focus();
 }
 
 function readForm() {
@@ -957,8 +1095,8 @@ document.addEventListener("click", async (event) => {
     case "mal-send":
       await sendToMyAnimeList();
       break;
-    case "edit":
-      if (record) openEditor(record.category, record, button);
+    case "preview":
+      if (record) openEntryPreview(record, button);
       break;
     case "duplicate-project":
     case "archive-project":
@@ -1015,6 +1153,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("hashchange", () => {
+  if (preview.open) preview.close();
   search.value = "";
   accounts.routeChanged();
   render();
