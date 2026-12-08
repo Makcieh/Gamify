@@ -5,6 +5,7 @@ import { icon } from "./icons.js";
 
 const returnKey = "gamify.auth-return";
 const recoveryKey = "gamify.auth-recovery";
+const guestKey = "gamify.auth-guest";
 const configKey = "gamify.auth-public-config";
 
 function tabValue(key, value) {
@@ -48,8 +49,9 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
   if (callback) history.replaceState(null, "", callback.cleanUrl);
   const accountPage = () => ["#account", "#settings"].includes(location.hash);
   const redirectTo = () => new URL("/", location.origin).href;
-  let lastPage = callback?.nextPage ?? workspacePage(tabValue(returnKey) || location.hash);
+  let lastPage = callback?.nextPage ?? workspacePage(location.hash, null) ?? workspacePage(tabValue(returnKey) || "");
   let policyBack = accountPage() ? location.hash.slice(1) : lastPage;
+  let guest = tabValue(guestKey) === "1";
   let config;
   let client;
   let session;
@@ -136,8 +138,11 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
     profileError = "";
     reauth = false;
     variant = "login";
-    if (session) void loadProfile();
-    else {
+    if (session) {
+      guest = false;
+      tabValue(guestKey, null);
+      void loadProfile();
+    } else {
       tabValue(recoveryKey, null);
     }
     chrome();
@@ -157,6 +162,12 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
 
   function goWorkspace() {
     location.hash = lastPage;
+  }
+
+  function continueAsGuest() {
+    guest = true;
+    tabValue(guestKey, "1");
+    goWorkspace();
   }
 
   function signedIn(next, text = "Signed in") {
@@ -181,7 +192,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
       requireRecovery();
       render();
     } else if (event === "SIGNED_OUT" && changed) {
-      if (accountPage()) render();
+      if (openSignInIfNeeded() || accountPage()) render();
       notify("Your session ended. Sign in again when you’re ready.");
     } else if (changed && location.hash === "#account") {
       goWorkspace();
@@ -263,6 +274,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
       if (!session) config = undefined;
     } finally {
       loading = false;
+      openSignInIfNeeded();
       chrome();
       if (accountPage() && !pending) render();
       if (outcome) message(outcome.text, outcome.isError);
@@ -277,9 +289,18 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
     return signInPage({ loading, error: startupError, config, variant, email });
   }
 
+  function openSignInIfNeeded() {
+    if (loading || !config?.enabled || session || guest || accountPage() || isPolicyPage(location.hash.slice(1))) return false;
+    lastPage = workspacePage(location.hash);
+    tabValue(returnKey, lastPage);
+    policyBack = "account";
+    history.replaceState(history.state, "", "#account");
+    return true;
+  }
+
   function routeChanged() {
     menu.open = false;
-    if (isPolicyPage(location.hash.slice(1))) return;
+    if (isPolicyPage(location.hash.slice(1)) || openSignInIfNeeded()) return;
     if (!accountPage()) {
       lastPage = workspacePage(location.hash);
       tabValue(returnKey, lastPage);
@@ -327,7 +348,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
     setSession(null);
     tabValue(recoveryKey, null);
     variant = "login";
-    goWorkspace();
+    continueAsGuest();
   }
 
   const submit = {
@@ -466,7 +487,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
     const control = event.target.closest("[data-account-action]");
     if (!control) return;
     const action = control.dataset.accountAction;
-    if (action === "guest") goWorkspace();
+    if (action === "guest") continueAsGuest();
     else if (action === "retry") {
       void initialize();
       render();

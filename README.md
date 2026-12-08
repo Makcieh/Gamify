@@ -46,7 +46,7 @@ Use [`.env.example`](.env.example) as a reference. Only the project URL and publ
 
 For email confirmation or recovery across devices, the app also supports token-hash links. In a Supabase email template's HTML link, append `?token_hash={{ .TokenHash }}&amp;type=email` to the Gamify root for signup confirmation or `?token_hash={{ .TokenHash }}&amp;type=recovery` for password reset. Use a root URL appropriate to that environment. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
 
-Open **Sign in or create an account** in the sidebar, or use the account icon on a narrow screen. Confirm the signup email, sign in, and open **Account settings** from the account menu. The SDK handles session persistence and refresh. The local start script and Wrangler's custom build copy the SDK bundle from the lockfile-installed npm package. [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/)
+When accounts are configured, signed-out visitors start on **Sign in to Gamify**. **Continue without an account** opens the device workspace and remembers the choice for that tab. Guests can reopen sign-in from the sidebar or mobile account icon. Signing in or continuing as a guest opens the originally requested workspace page. Confirm the signup email, sign in, and open **Account settings** from the account menu. The SDK handles session persistence and refresh. The local start script and Wrangler's custom build copy the SDK bundle from the lockfile-installed npm package. [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/)
 
 ### Account data and privacy
 
