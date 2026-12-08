@@ -3,19 +3,19 @@ import { importBatchSize, importedGames } from "../public/import-data.js";
 import { animeSearch, steamLibrary } from "./catalogs.js";
 import { json, readJson, RequestError } from "./http.js";
 import { malRoute } from "./mal.js";
+import { importWorkspace, readWorkspace, restoreEntry } from "./workspace.js";
 
 async function entriesRoute(request, env, id) {
   if (request.method === "GET" && !id) {
     if (!env.DB) return json({ mode: "browser" });
-    const { results } = await env.DB.prepare("SELECT id, data FROM entries ORDER BY created_at DESC, rowid DESC").all();
-    const entries = results.map((row) => ({ ...JSON.parse(row.data), id: row.id }));
-    return json({ mode: "cloud", entries });
+    return json({ mode: "cloud", ...await readWorkspace(env.DB) });
   }
   if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
 
   if (request.method === "DELETE" && id) {
-    const { meta } = await env.DB.prepare("DELETE FROM entries WHERE id = ?").bind(id).run();
-    return meta.changes ? new Response(null, { status: 204 }) : json({ error: "Entry not found." }, 404);
+    const row = await env.DB.prepare("DELETE FROM entries WHERE id = ? RETURNING data, created_at").bind(id).first();
+    if (!row) throw new RequestError(404, "Entry not found.");
+    return json({ entry: { ...JSON.parse(row.data), id }, createdAt: row.created_at });
   }
   const creating = request.method === "POST" && !id;
   const updating = request.method === "PATCH" && id;
@@ -32,7 +32,7 @@ async function entriesRoute(request, env, id) {
   }
 
   const row = await env.DB.prepare(
-    "UPDATE entries SET data = json_set(?, '$.external', json_extract(data, '$.external')) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data",
+    "UPDATE entries SET data = json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data",
   ).bind(JSON.stringify(entry), id, entry.category).first();
   if (!row) throw new RequestError(404, "Entry not found in this category.");
   return json({ ...JSON.parse(row.data), id });
@@ -71,6 +71,10 @@ export default {
       if (url.pathname === "/api/anime/search" && method === "GET") return await animeSearch(url);
       if (url.pathname === "/api/steam" && method === "POST") return await steamLibrary(env);
       if (url.pathname === "/api/import/games" && method === "POST") return await importRoute(request, env);
+      if (method === "POST" && ["/api/workspace/import", "/api/workspace/restore"].includes(url.pathname)) {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        return url.pathname.endsWith("/import") ? await importWorkspace(request, env.DB) : await restoreEntry(request, env.DB);
+      }
       if (/^\/api\/mal(?:\/|$)/.test(url.pathname)) return await malRoute(request, url, env);
       return json({ error: "This endpoint does not exist." }, 404);
     } catch (error) {

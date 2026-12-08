@@ -8,6 +8,14 @@ With Node.js installed, run `npm run dev` and open <http://127.0.0.1:4173>. On W
 
 The preview starts with editable sample entries and saves changes in your browser. The sample artwork lives in `public/art/`.
 
+## Back up your workspace
+
+From **Dashboard → Backup & restore**, export a JSON file containing games, anime, projects, tags, and saved list data. Import a backup to preview its contents. **Merge** adds entries and lists with new IDs and keeps matches already in the workspace. **Replace** replaces the current entries and saved lists when you confirm.
+
+Add shared tags from any entry editor. The tag field suggests tags from the whole workspace, and global search includes tags. Press **N** to open a new entry or **/** to focus search. After deleting an entry, use **Undo** in the notification to restore it.
+
+Browser upgrades carry forward existing entries and save the versioned format on the next write. For existing D1 deployments, apply the migrations before deploying the upgraded Worker.
+
 ## Import games and anime
 
 ### Steam

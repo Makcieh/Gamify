@@ -34,10 +34,10 @@
           <a class="compact-brand" href="#dashboard" aria-label="Gamify dashboard"><span class="brand-icon" data-icon="gamepad"></span></a>
           <div class="search-box" role="search">
             <span data-icon="search"></span>
-            <input id="search" type="search" aria-label="Search all entries" placeholder="Search workspace…" autocomplete="off">
+            <input id="search" type="search" aria-label="Search all entries" aria-keyshortcuts="/" placeholder="Search workspace…" autocomplete="off">
             <kbd class="search-key" aria-hidden="true">/</kbd>
           </div>
-          <button class="button primary header-add" type="button" data-action="add"><span data-icon="plus"></span><span>Add entry</span></button>
+          <button class="button primary header-add" type="button" data-action="add" aria-keyshortcuts="N"><span data-icon="plus"></span><span>Add entry</span></button>
         </header>
         <main id="main" class="main" tabindex="-1" aria-busy="true">
           <p class="loading">Loading your workspace…</p>
@@ -74,6 +74,32 @@
       <div id="integration-content" class="integration-content"></div>
       <p id="integration-message" class="integration-message" role="status" hidden></p>
     </dialog>
-    <div id="toast" class="toast" role="status" hidden></div>
+    <dialog id="backup-dialog" aria-labelledby="backup-title">
+      <div class="dialog-header">
+        <h2 id="backup-title">Backup &amp; restore</h2>
+        <button class="icon-button" type="button" id="backup-close" aria-label="Close backup dialog"><span data-icon="x"></span></button>
+      </div>
+      <div class="dialog-fields">
+        <button class="button secondary" type="button" id="backup-export" autofocus>Export JSON backup</button>
+        <label>Import a Gamify backup<input type="file" id="backup-file" accept=".json,application/json"></label>
+        <div id="backup-preview" class="backup-preview" hidden>
+          <label>Import mode
+            <select id="backup-strategy">
+              <option value="merge">Merge</option>
+              <option value="replace">Replace</option>
+            </select>
+          </label>
+          <p id="backup-summary" role="status"></p>
+        </div>
+      </div>
+      <p id="backup-message" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions" id="backup-actions">
+        <button class="button primary" type="button" id="backup-confirm" hidden>Merge backup</button>
+      </div>
+    </dialog>
+    <div id="toast" class="toast" hidden>
+      <span id="toast-message" role="status"></span>
+      <button class="button secondary" type="button" id="toast-undo" hidden>Undo</button>
+    </div>
   </body>
 </html>

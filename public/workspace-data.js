@@ -1,0 +1,70 @@
+import { externalEntryId, validateEntry } from "./entries.js";
+
+export const schemaVersion = 2;
+export const backupMaxSize = 10_000_000;
+const recordId = /^[a-z0-9-]{1,64}$/;
+
+export function migrateWorkspace(source) {
+  const data = Array.isArray(source) ? { schemaVersion: 1, entries: source } : source;
+  if (data?.schemaVersion !== 1 && data?.schemaVersion !== schemaVersion) {
+    throw new Error("This workspace uses an unsupported schema version.");
+  }
+  if (!Array.isArray(data.entries) || ((data.schemaVersion === schemaVersion || data.savedLists !== undefined) && !Array.isArray(data.savedLists))) {
+    throw new Error("The workspace must contain entries and saved lists.");
+  }
+  if (data.revision !== undefined && (!Number.isSafeInteger(data.revision) || data.revision < 0)) {
+    throw new Error("The workspace has an invalid revision.");
+  }
+  return {
+    schemaVersion,
+    entries: data.schemaVersion === 1 ? data.entries.map((entry) => ({ ...entry, tags: entry?.tags ?? [] })) : data.entries,
+    savedLists: data.savedLists ?? [],
+    revision: data.revision ?? 0,
+  };
+}
+
+export function validateWorkspaceEntry(record) {
+  if (typeof record?.id !== "string" || !recordId.test(record.id)) throw new Error("Invalid entry ID.");
+  const { entry, error } = validateEntry(record);
+  if (error) throw new Error(error);
+  if (entry.external && externalEntryId(entry.external) !== record.id) throw new Error("The entry ID does not match its catalog ID.");
+  return { ...entry, id: record.id };
+}
+
+export function validateBackup(source) {
+  const workspace = migrateWorkspace(source);
+  const entryIds = new Set();
+  const entries = workspace.entries.map((record, index) => {
+    try {
+      const entry = validateWorkspaceEntry(record);
+      if (entryIds.has(entry.id)) throw new Error("Duplicate entry ID.");
+      entryIds.add(entry.id);
+      return entry;
+    } catch (error) {
+      throw new Error(`Entry ${index + 1}: ${error.message}`);
+    }
+  });
+  const listIds = new Set();
+  const savedLists = workspace.savedLists.map((list, index) => {
+    if (typeof list?.id !== "string" || !recordId.test(list.id) || listIds.has(list.id)
+      || typeof list.name !== "string" || !list.name.trim() || list.name.length > 80
+      || (list.sort !== undefined && typeof list.sort !== "string")
+      || (list.filters !== undefined && (!list.filters || typeof list.filters !== "object" || Array.isArray(list.filters)))) {
+      throw new Error(`Saved list ${index + 1} has an invalid or duplicate ID, name, sort, or filters.`);
+    }
+    listIds.add(list.id);
+    return list;
+  });
+  return { schemaVersion, entries, savedLists };
+}
+
+export function prepareBackupImport(current, backup, mode) {
+  if (mode === "replace") return backup;
+  const entryIds = new Set(current.entries.map(({ id }) => id));
+  const listIds = new Set(current.savedLists.map(({ id }) => id));
+  return {
+    schemaVersion,
+    entries: [...backup.entries.filter(({ id }) => !entryIds.has(id)), ...current.entries],
+    savedLists: [...current.savedLists, ...backup.savedLists.filter(({ id }) => !listIds.has(id))],
+  };
+}

@@ -1,9 +1,11 @@
+import { setupBackupDialog } from "./backup-dialog.js";
 import { demoEntries } from "./demo.js";
-import { externalEntryId, sections, validateEntry } from "./entries.js";
+import { externalEntryId, normalizeTags, sections, tagKey, validateEntry } from "./entries.js";
 import { icon } from "./icons.js";
 import { importBatchSize, importedGames } from "./import-data.js";
 import { setupIntegrations } from "./integrations.js";
 import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
+import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
 
 const storageKey = "gamify.entries.v1";
 const main = document.querySelector("#main");
@@ -14,15 +16,19 @@ const fields = document.querySelector("#editor-fields");
 const formError = document.querySelector("#form-error");
 const malEntryResult = document.querySelector("#mal-entry-result");
 const toast = document.querySelector("#toast");
+const toastMessage = document.querySelector("#toast-message");
+const undoButton = document.querySelector("#toast-undo");
 const storageLabel = document.querySelector("#storage-label");
 const headerAdd = document.querySelector(".header-add");
 let entries = [];
 let mode;
 let filter = "all";
 let editing = null;
+let editingTags = [];
 let busy = false;
 let returnFocus;
 let toastTimer;
+let deletedEntry;
 
 for (const element of document.querySelectorAll("[data-icon]")) {
   element.innerHTML = icon(element.dataset.icon);
@@ -43,12 +49,26 @@ function currentPage() {
   return Object.hasOwn(sections, page) ? page : "dashboard";
 }
 
-function browserEntries() {
+function browserWorkspace() {
   const saved = localStorage.getItem(storageKey);
-  if (saved === null) return structuredClone(demoEntries);
-  const parsed = JSON.parse(saved);
-  if (!Array.isArray(parsed)) throw new Error("The saved workspace could not be read.");
-  return parsed;
+  if (saved === null) return migrateWorkspace(structuredClone(demoEntries));
+  let parsed;
+  try {
+    parsed = JSON.parse(saved);
+  } catch {
+    throw new Error("The saved workspace contains invalid JSON.");
+  }
+  return migrateWorkspace(parsed);
+}
+
+function updateBrowserWorkspace(change) {
+  const write = () => {
+    const current = browserWorkspace();
+    const next = { ...change(current), revision: current.revision + 1 };
+    localStorage.setItem(storageKey, JSON.stringify(next));
+    entries = next.entries;
+  };
+  return navigator.locks ? navigator.locks.request(storageKey, write) : write();
 }
 
 async function api(path, options) {
@@ -59,7 +79,11 @@ async function api(path, options) {
     throw new Error("Could not connect to Gamify. Reload the page and try again.");
   }
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "The request could not be completed.");
+  if (!response.ok) {
+    const error = new Error(data.error || "The request could not be completed.");
+    error.status = response.status;
+    throw error;
+  }
   return data;
 }
 
@@ -85,19 +109,38 @@ async function persist(id, value) {
       options.body = JSON.stringify(value);
     }
     const stored = await request(id ? `/${encodeURIComponent(id)}` : "", options);
-    entries = applyChange(entries, id, stored);
+    const index = value ? -1 : entries.findIndex((entry) => entry.id === id);
+    entries = applyChange(entries, id, value ? stored : null);
+    if (!value) return { ...stored, index };
     return;
   }
 
-  const current = browserEntries();
-  const original = current.find((entry) => entry.id === id);
-  if (id && !original) throw new Error("This entry was removed in another tab.");
-  const newId = externalEntryId(value?.external);
-  if (!id && newId && current.some((entry) => entry.id === newId)) throw new Error("This title is already in your library.");
-  const stored = value && { ...original, ...value, id: id || newId || crypto.randomUUID() };
-  const next = applyChange(current, id, stored);
-  localStorage.setItem(storageKey, JSON.stringify(next));
-  entries = next;
+  let deleted;
+  await updateBrowserWorkspace((current) => {
+    const index = current.entries.findIndex((entry) => entry.id === id);
+    if (id && index === -1) throw new Error("This entry was removed in another tab.");
+    const original = current.entries[index];
+    const newId = externalEntryId(value?.external);
+    if (!id && newId && current.entries.some((entry) => entry.id === newId)) throw new Error("This title is already in your library.");
+    const stored = value && { ...original, ...value, id: id || newId || crypto.randomUUID() };
+    if (!value) deleted = { entry: original, index };
+    return { ...current, entries: applyChange(current.entries, id, stored) };
+  });
+  return deleted;
+}
+
+async function restoreDeleted(deleted) {
+  if (mode === "cloud") {
+    const restored = await api("/workspace/restore", jsonPost(deleted));
+    entries.splice(Math.max(0, deleted.index), 0, restored);
+  } else {
+    await updateBrowserWorkspace((current) => {
+      if (current.entries.some(({ id }) => id === deleted.entry.id)) throw new Error("This entry is already in your workspace.");
+      const restored = [...current.entries];
+      restored.splice(deleted.index, 0, deleted.entry);
+      return { ...current, entries: restored };
+    });
+  }
 }
 
 async function importGames(records) {
@@ -114,16 +157,16 @@ async function importGames(records) {
       render();
     }
   } else {
-    const current = new Map(browserEntries().map((entry) => [entry.id, entry]));
-    const added = [];
-    for (const { entry, id, refreshHours } of games) {
-      const previous = current.get(id);
-      if (!previous) added.push({ ...entry, id });
-      else if (refreshHours) current.set(id, { ...previous, hours: entry.hours });
-    }
-    const next = [...added, ...current.values()];
-    localStorage.setItem(storageKey, JSON.stringify(next));
-    entries = next;
+    await updateBrowserWorkspace((workspace) => {
+      const current = new Map(workspace.entries.map((entry) => [entry.id, entry]));
+      const added = [];
+      for (const { entry, id, refreshHours } of games) {
+        const previous = current.get(id);
+        if (!previous) added.push({ ...entry, id });
+        else if (refreshHours) current.set(id, { ...previous, hours: entry.hours });
+      }
+      return { ...workspace, entries: [...added, ...current.values()] };
+    });
     render();
   }
   return games.length;
@@ -154,7 +197,7 @@ async function initialize() {
   headerAdd.disabled = true;
   try {
     const data = await request();
-    const saved = data.mode === "cloud" ? data.entries : browserEntries();
+    const saved = data.mode === "cloud" ? data.entries : browserWorkspace().entries;
     entries = saved;
     mode = data.mode;
     storageLabel.textContent = mode === "cloud" ? "Synced with Cloudflare" : "Saved on this device";
@@ -166,6 +209,26 @@ async function initialize() {
     main.setAttribute("aria-busy", "false");
   }
 }
+
+const openBackup = setupBackupDialog({
+  notify,
+  getWorkspace: async () => mode === "cloud" ? migrateWorkspace(await request()) : browserWorkspace(),
+  async importBackup(backup, strategy, preview) {
+    if (mode === "cloud") {
+      entries = (await api("/workspace/import", jsonPost({ backup, mode: strategy, revision: preview.revision }))).entries;
+    } else {
+      await updateBrowserWorkspace((current) => {
+        if (JSON.stringify(current) !== JSON.stringify(preview)) {
+          const error = new Error("The workspace changed. Review the backup again.");
+          error.status = 409;
+          throw error;
+        }
+        return prepareBackupImport(current, backup, strategy);
+      });
+    }
+    render();
+  },
+});
 
 function field(label, name, value = "", attributes = "") {
   return `<label>${label}<input name="${name}" value="${escapeHtml(value)}" ${attributes}></label>`;
@@ -200,8 +263,36 @@ function setFormError(message = "") {
   formError.hidden = !message;
 }
 
+function renderEditorTags() {
+  fields.querySelector("#editor-tags").innerHTML = editingTags.map((tag, index) =>
+    `<button type="button" class="entry-tag" data-remove-tag="${index}" aria-label="Remove tag ${escapeHtml(tag)}">${escapeHtml(tag)} ${icon("x")}</button>`).join("");
+  const included = new Set(editingTags.map(tagKey));
+  const suggestions = new Map();
+  for (const { tags = [] } of entries) {
+    for (const tag of tags) {
+      if (!included.has(tagKey(tag))) suggestions.set(tagKey(tag), tag);
+    }
+  }
+  fields.querySelector("#tag-suggestions").innerHTML = [...suggestions.values()].sort((a, b) => a.localeCompare(b))
+    .map((tag) => `<option value="${escapeHtml(tag)}"></option>`).join("");
+}
+
+function addEditorTag() {
+  const input = fields.querySelector("#tag-input");
+  try {
+    editingTags = normalizeTags([...editingTags, input.value]);
+    input.value = "";
+    renderEditorTags();
+    setFormError();
+  } catch (error) {
+    setFormError(error.message);
+  }
+  input.focus();
+}
+
 function openEditor(category, entry, trigger) {
   editing = entry || null;
+  editingTags = [...(entry?.tags ?? [])];
   returnFocus = trigger;
   document.querySelector("#editor-title").textContent = entry ? `Edit ${sections[category].singular}` : "Add entry";
   document.querySelector("#delete-entry").hidden = !entry;
@@ -211,7 +302,17 @@ function openEditor(category, entry, trigger) {
     ${entry ? "" : selectField("Category", "category", Object.entries(sections).map(([name, details]) => [name, details.label]), category)}
     ${field("Title", "title", entry?.title, 'required maxlength="100" placeholder="Enter a title"')}
     <div id="category-fields" class="category-fields">${categoryFields(category, entry)}</div>
-    <label>Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Optional">${escapeHtml(entry?.notes)}</textarea></label>`;
+    <label>Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Optional">${escapeHtml(entry?.notes)}</textarea></label>
+    <div class="tag-field">
+      <label for="tag-input">Tags</label>
+      <div id="editor-tags" class="entry-tags"></div>
+      <div class="tag-controls">
+        <input id="tag-input" name="tagDraft" list="tag-suggestions" maxlength="40" autocomplete="off">
+        <button class="button secondary" type="button" data-add-tag>Add tag</button>
+      </div>
+      <datalist id="tag-suggestions"></datalist>
+    </div>`;
+  renderEditorTags();
   setFormError();
   editor.showModal();
   form.elements.title.focus();
@@ -221,18 +322,41 @@ function readForm() {
   const values = Object.fromEntries(new FormData(form));
   const category = editing?.category || values.category;
   const { status, title, notes } = values;
-  const input = { category, status, title, notes };
+  const input = { category, status, title, notes, tags: [...editingTags, values.tagDraft || ""] };
   if (category === "games") return { ...input, platform: values.platform, hours: Number(values.hours) };
   if (category === "anime") return { ...input, watched: Number(values.watched), total: values.total ? Number(values.total) : null };
   return { ...input, dueDate: values.dueDate, progress: Number(values.progress), nextAction: values.nextAction };
 }
 
-function notify(message) {
+function notify(message, deleted) {
   clearTimeout(toastTimer);
+  deletedEntry = deleted;
   toast.hidden = false;
-  toast.textContent = message;
-  toastTimer = setTimeout(() => { toast.hidden = true; }, 3500);
+  toastMessage.textContent = message;
+  undoButton.hidden = !deleted;
+  if (deleted) undoButton.setAttribute("aria-label", `Undo deleting ${deleted.entry.title}`);
+  else toastTimer = setTimeout(() => { toast.hidden = true; }, 3500);
 }
+
+undoButton.addEventListener("click", async () => {
+  if (busy || !deletedEntry) return;
+  const deleted = deletedEntry;
+  busy = true;
+  undoButton.disabled = true;
+  try {
+    await restoreDeleted(deleted);
+    busy = false;
+    render();
+    notify("Entry restored");
+    (main.querySelector(`.entry-name[data-id="${CSS.escape(deleted.entry.id)}"]`) || main).focus();
+  } catch (error) {
+    notify(error.message, deleted);
+  } finally {
+    busy = false;
+    undoButton.disabled = false;
+    if (!undoButton.hidden) undoButton.focus();
+  }
+});
 
 function setBusy(value) {
   busy = value;
@@ -244,9 +368,9 @@ async function submitChange(value) {
   setBusy(true);
   setFormError();
   try {
-    await persist(editing?.id, value);
+    const deleted = await persist(editing?.id, value);
     saved = true;
-    notify(value ? (editing ? "Entry updated" : "Entry added") : "Entry deleted");
+    notify(value ? (editing ? "Entry updated" : "Entry added") : "Entry deleted", deleted);
   } catch (error) {
     setFormError(error.message);
   } finally {
@@ -255,7 +379,9 @@ async function submitChange(value) {
   if (saved) {
     const previousFocus = returnFocus;
     render();
-    if (previousFocus?.dataset.id) {
+    if (!value) {
+      returnFocus = undoButton;
+    } else if (previousFocus?.dataset.id) {
       const id = CSS.escape(previousFocus.dataset.id);
       returnFocus = main.querySelector(`.entry-name[data-id="${id}"]`) || main;
     } else if (!previousFocus?.isConnected) {
@@ -264,6 +390,23 @@ async function submitChange(value) {
     editor.close();
   }
 }
+
+form.addEventListener("click", (event) => {
+  if (busy) return;
+  if (event.target.closest("[data-add-tag]")) addEditorTag();
+  const remove = event.target.closest("[data-remove-tag]");
+  if (remove) {
+    editingTags.splice(Number(remove.dataset.removeTag), 1);
+    renderEditorTags();
+    fields.querySelector("#tag-input").focus();
+  }
+});
+
+form.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || event.target.id !== "tag-input" || event.isComposing) return;
+  event.preventDefault();
+  if (!busy) addEditorTag();
+});
 
 form.addEventListener("change", (event) => {
   if (event.target.name === "category") {
@@ -370,6 +513,9 @@ document.addEventListener("click", async (event) => {
     case "import-games":
       integrations.games(button);
       break;
+    case "backup":
+      openBackup(button);
+      break;
     case "mal-account":
       await integrations.account(button);
       break;
@@ -408,10 +554,15 @@ search.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  const typing = event.target.closest?.("input, textarea, select, [contenteditable]");
-  if (event.key === "/" && !typing && !editor.open && !document.querySelector("#integration").open && !event.ctrlKey && !event.metaKey && !event.altKey) {
+  if (event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")
+    || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.repeat) return;
+  if (event.key === "/") {
     event.preventDefault();
     search.focus();
+  }
+  if (event.key.toLowerCase() === "n" && mode && !busy) {
+    event.preventDefault();
+    headerAdd.click();
   }
 });
 
@@ -424,8 +575,12 @@ window.addEventListener("hashchange", () => {
 
 window.addEventListener("storage", (event) => {
   if (mode === "browser" && (event.key === storageKey || event.key === null)) {
-    entries = browserEntries();
-    render();
+    try {
+      entries = browserWorkspace().entries;
+      render();
+    } catch (error) {
+      notify(error.message);
+    }
   }
 });
 

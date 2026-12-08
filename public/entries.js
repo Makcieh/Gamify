@@ -16,6 +16,26 @@ export const sections = {
   },
 };
 
+export const artNames = new Set(["astral", "ember", "neon", "skybound", "midnight"]);
+
+export function tagKey(tag) {
+  return tag.normalize("NFKC").toLowerCase();
+}
+
+export function normalizeTags(tags = []) {
+  if (!Array.isArray(tags)) throw new Error("Tags must be a list.");
+  const unique = new Map();
+  for (const value of tags) {
+    if (typeof value !== "string") throw new Error("Tags must be text.");
+    const tag = value.trim().replace(/\s+/g, " ");
+    if (tag.length > 40) throw new Error("Keep each tag to 40 characters.");
+    const key = tagKey(tag);
+    if (tag && !unique.has(key)) unique.set(key, tag);
+    if (unique.size > 20) throw new Error("Use up to 20 tags per entry.");
+  }
+  return [...unique.values()];
+}
+
 export function validDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T12:00:00Z`);
@@ -53,6 +73,12 @@ export function validateEntry(input) {
   if (notes.length > 2000) return { error: "Keep notes under 2,001 characters." };
 
   const entry = { category, status, title, notes };
+  try {
+    entry.tags = normalizeTags(input.tags);
+  } catch (error) {
+    return { error: error.message };
+  }
+  if (artNames.has(input.art)) entry.art = input.art;
   const external = externalDetails(input.external, category);
   if (input.external && !external) return { error: "This entry has an invalid catalog ID." };
   if (external) entry.external = external;

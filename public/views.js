@@ -1,7 +1,5 @@
 import { icon } from "./icons.js";
-import { sections } from "./entries.js";
-
-export const artNames = new Set(["astral", "ember", "neon", "skybound", "midnight"]);
+import { artNames, sections } from "./entries.js";
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -58,6 +56,11 @@ function episodesProgress(entry) {
   return entry.total === null ? "" : progress(Math.round(100 * entry.watched / entry.total));
 }
 
+function entryTags(entry) {
+  if (!entry.tags?.length) return "";
+  return `<div class="entry-tags">${entry.tags.map((tag) => `<span class="entry-tag">${escapeHtml(tag)}</span>`).join("")}</div>`;
+}
+
 function gameCard(entry) {
   return `
     <article class="media-card game-card">
@@ -68,6 +71,7 @@ function gameCard(entry) {
           ${statusPill(entry)}
         </div>
         <div class="media-meta"><span>${escapeHtml(entry.platform || "Platform unspecified")}</span><span>${icon("clock")}${number.format(entry.hours)} h played</span></div>
+        ${entryTags(entry)}
       </div>
     </article>`;
 }
@@ -83,6 +87,7 @@ function animeCard(entry) {
         <div class="media-meta"><span>${episodeCount(entry)}</span>
           ${canAdvance ? `<button class="button secondary episode-button" type="button" data-action="advance" data-id="${escapeHtml(entry.id)}" aria-label="Log one episode for ${escapeHtml(entry.title)}">${icon("plus")} Episode</button>` : ""}
         </div>
+        ${entryTags(entry)}
       </div>
     </article>`;
 }
@@ -99,6 +104,7 @@ function projectRow(entry, compact = false) {
       <div class="project-text">
         ${openButton(entry, escapeHtml(entry.title), "entry-name")}
         ${compact ? "" : `<p>${escapeHtml(entry.nextAction || "No next action")}</p>`}
+        ${compact ? "" : entryTags(entry)}
       </div>
       ${statusPill(entry)}
       <div class="project-progress">${progress(entry.progress)}<span>${entry.progress}%</span></div>
@@ -120,11 +126,15 @@ function animeRow(entry) {
     </article>`;
 }
 
-function empty(category) {
+function emptyState(title, iconName, action = "", compact = false) {
+  const heading = compact ? `<p>${title}</p>` : `<h2>${title}</h2>`;
+  return `<div class="empty-state${compact ? " empty-compact" : ""}"><span class="empty-icon">${icon(iconName)}</span>${heading}${action}</div>`;
+}
+
+function emptyCategory(category) {
   const details = sections[category];
-  return `<div class="empty-state"><span class="empty-icon">${icon(details.icon)}</span>
-    <h2>${category === "anime" ? "Your watchlist is empty" : `No ${details.singular}s yet`}</h2>
-    ${addButton(category, category === "anime" ? "Add a show" : `Add a ${details.singular}`)}</div>`;
+  return emptyState(category === "anime" ? "Your watchlist is empty" : `No ${details.singular}s yet`,
+    details.icon, addButton(category, category === "anime" ? "Add a show" : `Add a ${details.singular}`));
 }
 
 function hero(game, gameCount) {
@@ -154,7 +164,7 @@ function subPanel(category, items) {
   return `
     <section class="summary-panel">
       <div class="summary-heading"><h2><span class="panel-icon ${category}-icon">${icon(details.icon)}</span>${details.label}</h2>${sectionLink(category)}</div>
-      <div class="summary-body">${rows.join("") || `<p class="summary-empty">${category === "anime" ? "Nothing on your watchlist yet." : "No active projects yet."}</p>`}</div>
+      <div class="summary-body">${rows.join("") || emptyState(category === "anime" ? "No active shows" : "No active projects", details.icon, "", true)}</div>
     </section>`;
 }
 
@@ -164,11 +174,13 @@ export function dashboard(entries) {
   const projects = entries.filter((entry) => entry.category === "projects" && entry.status !== "completed");
   const playing = games.find((entry) => entry.status === "playing");
   return `
-    <div class="page-heading"><div><h1>Dashboard</h1><p>Pick up where you left off.</p></div></div>
+    <div class="page-heading category-heading"><div><h1>Dashboard</h1><p>Pick up where you left off.</p></div>
+      <button class="button secondary" type="button" data-action="backup">Backup &amp; restore</button>
+    </div>
     ${hero(playing, games.length)}
     <section class="library-section">
       <div class="section-heading"><h2>Game Library <span class="count">${games.length}</span></h2>${sectionLink("games")}</div>
-      ${games.length ? `<div class="media-grid">${games.slice(0, 3).map(gameCard).join("")}</div>` : empty("games")}
+      ${games.length ? `<div class="media-grid">${games.slice(0, 3).map(gameCard).join("")}</div>` : emptyCategory("games")}
     </section>
     <div class="summary-grid">
       ${subPanel("anime", anime.slice(0, 2))}
@@ -184,8 +196,9 @@ export function categoryPage(category, allEntries, filter) {
   if (category === "projects") {
     visible.sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
   }
-  let content = empty(category);
-  if (entries.length && !visible.length) content = '<div class="empty-state"><h2>No entries with this status</h2><button class="button secondary" type="button" data-filter="all">Show all entries</button></div>';
+  let content = entries.length
+    ? emptyState("No entries with this status", details.icon, '<button class="button secondary" type="button" data-filter="all">Show all entries</button>')
+    : emptyCategory(category);
   if (visible.length) {
     content = category === "projects" ? `<div class="project-list">${visible.map((entry) => projectRow(entry)).join("")}</div>`
       : `<div class="media-grid">${visible.map(category === "anime" ? animeCard : gameCard).join("")}</div>`;
@@ -208,14 +221,14 @@ export function categoryPage(category, allEntries, filter) {
 export function searchPage(entries, query) {
   const needle = query.trim().toLowerCase();
   const matched = entries.filter((entry) =>
-    [entry.title, entry.platform, entry.notes, entry.nextAction, sections[entry.category].label, sections[entry.category].statuses[entry.status]]
+    [entry.title, entry.platform, entry.notes, entry.nextAction, sections[entry.category].label, sections[entry.category].statuses[entry.status], ...(entry.tags ?? [])]
       .some((item) => item?.toLowerCase().includes(needle))
   );
   return `
     <div class="page-heading"><div><h1>Search results</h1><p>${matched.length} ${matched.length === 1 ? "entry" : "entries"} matching “${escapeHtml(query.trim())}”</p></div></div>
     ${matched.length ? `<div class="project-list">${matched.map((entry) =>
       `<article class="search-row"><span class="project-icon">${icon(sections[entry.category].icon)}</span><div>
-        ${openButton(entry, escapeHtml(entry.title), "entry-name")}<p>${sections[entry.category].label}</p>
+        ${openButton(entry, escapeHtml(entry.title), "entry-name")}<p>${sections[entry.category].label}</p>${entryTags(entry)}
       </div>${statusPill(entry)}${openButton(entry, icon("chevron"), "icon-button row-edit", `Edit ${entry.title}`)}</article>`
-    ).join("")}</div>` : `<div class="empty-state"><span class="empty-icon">${icon("search")}</span><h2>No matching entries</h2><button class="button secondary" type="button" data-action="clear-search">Clear search</button></div>`}`;
+    ).join("")}</div>` : emptyState("No matching entries", "search", '<button class="button secondary" type="button" data-action="clear-search">Clear search</button>')}`;
 }

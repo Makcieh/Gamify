@@ -16,6 +16,7 @@ export async function readJson(request, maxLength = 12000) {
   if (Number(request.headers.get("Content-Length")) > maxLength * 4) throw new RequestError(413, "This request is too large.");
   const body = await request.text();
   if (body.length > maxLength) throw new RequestError(413, "This request is too large.");
+  if (body.length > maxLength) throw new RequestError(413, "This request is too large.");
   try {
     return JSON.parse(body);
   } catch {
