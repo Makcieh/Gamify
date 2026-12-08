@@ -1,6 +1,8 @@
 import { setupBackupDialog } from "./backup-dialog.js";
 import { demoEntries } from "./demo.js";
 import { externalEntryId, normalizeTags, sections, tagKey, validateEntry } from "./entries.js";
+import { setupGamePicker } from "./game-picker.js";
+import { localDate, recordsGameActivity } from "./game-tracking.js";
 import { icon } from "./icons.js";
 import { importBatchSize, importedGames } from "./import-data.js";
 import { setupIntegrations } from "./integrations.js";
@@ -157,6 +159,7 @@ async function persist(id, value) {
     const newId = externalEntryId(value?.external);
     if (!id && newId && current.entries.some((entry) => entry.id === newId)) throw new Error("This title is already in your library.");
     const stored = value && { ...original, ...value, id: id || newId || crypto.randomUUID() };
+    if (stored && recordsGameActivity(original, stored)) stored.activityAt = new Date().toISOString();
     if (!value) deleted = { entry: original, index };
     return { ...current, entries: applyChange(current.entries, id, stored) };
   });
@@ -302,8 +305,13 @@ function categoryFields(category, entry) {
   const selected = sections[category];
   const status = selectField("Status", "status", Object.entries(selected.statuses), entry?.status || selected.defaultStatus);
   if (category === "games") {
-    return `<div class="form-grid">${status}${field("Platform", "platform", entry?.platform, 'maxlength="50" placeholder="e.g. PC"')}</div>
-      ${field("Hours played", "hours", entry?.hours ?? 0, 'type="number" min="0" max="100000" step="any" required')}`;
+    return `<div class="form-grid">${status}${field("Platform", "platform", entry?.platform, 'maxlength="50" placeholder="e.g. PC"')}
+      ${field("Hours played", "hours", entry?.hours ?? 0, 'type="number" min="0" max="100000" step="any" required')}
+      ${field("Rating (1–10)", "rating", entry?.rating, 'type="number" min="1" max="10" step="1"')}
+      ${field("Start date", "startDate", entry?.startDate, 'type="date"')}
+      ${field("Finish date", "finishDate", entry?.finishDate, 'type="date"')}
+      ${field("Replay count", "replayCount", entry?.replayCount ?? 0, 'type="number" min="0" step="1" required')}
+    </div>`;
   }
   if (category === "anime") {
     return `${status}<div class="form-grid">
@@ -360,7 +368,8 @@ function openEditor(category, entry, trigger) {
     ${entry ? "" : selectField("Category", "category", Object.entries(sections).map(([name, details]) => [name, details.label]), category)}
     ${field("Title", "title", entry?.title, 'required maxlength="100" placeholder="Enter a title"')}
     <div id="category-fields" class="category-fields">${categoryFields(category, entry)}</div>
-    <label>Notes<textarea name="notes" rows="2" maxlength="2000" placeholder="Optional">${escapeHtml(entry?.notes)}</textarea></label>
+    <label><span id="notes-label">${category === "games" ? "Notes or short review" : "Notes"}</span>
+      <textarea name="notes" rows="2" maxlength="2000" placeholder="Optional">${escapeHtml(entry?.notes)}</textarea></label>
     <div class="tag-field">
       <label for="tag-input">Tags</label>
       <div id="editor-tags" class="entry-tags"></div>
@@ -381,7 +390,11 @@ function readForm() {
   const category = editing?.category || values.category;
   const { status, title, notes } = values;
   const input = { category, status, title, notes, tags: [...editingTags, values.tagDraft || ""] };
-  if (category === "games") return { ...input, platform: values.platform, hours: Number(values.hours) };
+  if (category === "games") return {
+    ...input, platform: values.platform, hours: Number(values.hours),
+    rating: values.rating ? Number(values.rating) : null, startDate: values.startDate, finishDate: values.finishDate,
+    replayCount: Number(values.replayCount),
+  };
   if (category === "anime") return { ...input, watched: Number(values.watched), total: values.total ? Number(values.total) : null };
   return { ...input, dueDate: values.dueDate, progress: Number(values.progress), nextAction: values.nextAction };
 }
@@ -469,6 +482,7 @@ form.addEventListener("keydown", (event) => {
 form.addEventListener("change", (event) => {
   if (event.target.name === "category") {
     fields.querySelector("#category-fields").innerHTML = categoryFields(event.target.value);
+    fields.querySelector("#notes-label").textContent = event.target.value === "games" ? "Notes or short review" : "Notes";
     setFormError();
   }
 });
@@ -539,6 +553,39 @@ const integrations = setupIntegrations({
   api, importGames, getWorkspace, confirmSteamSync, addAnime,
   hasAnime: (id) => entries.some((entry) => entry.id === id),
   openManual: (trigger) => openEditor("anime", null, trigger),
+});
+
+const openGamePicker = setupGamePicker({
+  getEntries: () => entries,
+  async startGame(game) {
+    const now = new Date();
+    const startDate = localDate(now);
+    try {
+      if (mode === "cloud") {
+        const saved = await api(`/games/${encodeURIComponent(game.id)}/start`, jsonPost({ startDate }));
+        entries = applyChange(entries, game.id, saved);
+      } else {
+        await updateBrowserWorkspace((current) => {
+          const latest = current.entries.find((entry) => entry.id === game.id);
+          if (latest?.category !== "games" || latest.status !== "backlog") {
+            const error = new Error("This game is no longer in your backlog. Pick another game.");
+            error.status = 409;
+            throw error;
+          }
+          const started = { ...latest, status: "playing", startDate, activityAt: now.toISOString() };
+          return { ...current, entries: applyChange(current.entries, game.id, started) };
+        });
+      }
+    } catch (error) {
+      if (error.status === 409) {
+        entries = (await getWorkspace()).entries;
+        render();
+      }
+      throw error;
+    }
+    render();
+    notify(`Now playing ${game.title}`);
+  },
 });
 
 main.addEventListener("change", ({ target }) => {
@@ -614,6 +661,9 @@ document.addEventListener("click", async (event) => {
       break;
     case "import-games":
       integrations.games(button);
+      break;
+    case "pick-game":
+      openGamePicker(button);
       break;
     case "backup":
       openBackup(button);

@@ -1,7 +1,7 @@
 export const sections = {
   games: {
     label: "Game Library", singular: "game", icon: "gamepad",
-    statuses: { playing: "Playing", backlog: "Backlog", completed: "Completed", paused: "Paused" },
+    statuses: { playing: "Playing", replaying: "Replaying", backlog: "Backlog", completed: "Completed", paused: "Paused", wishlist: "Wishlist" },
     defaultStatus: "backlog",
   },
   anime: {
@@ -17,6 +17,7 @@ export const sections = {
 };
 
 export const artNames = new Set(["astral", "ember", "neon", "skybound", "midnight"]);
+export const gameTrackingDefaults = { rating: null, startDate: "", finishDate: "", replayCount: 0 };
 export const steamArtBase = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/";
 const steamAppIdPattern = /^\d{1,10}$/;
 
@@ -42,6 +43,11 @@ export function validDate(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T12:00:00Z`);
   return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validTimestamp(value) {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+    && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value;
 }
 
 export function externalEntryId(external) {
@@ -107,16 +113,21 @@ export function validateEntry(input) {
     const platform = typeof input.platform === "string" ? input.platform.trim() : "";
     if (platform.length > 50) return { error: "Keep the platform under 51 characters." };
     if (!Number.isFinite(hours) || hours < 0 || hours > 100000) return { error: "Enter valid hours played." };
+    const { rating = null, startDate = "", finishDate = "", replayCount = 0, activityAt, lastPlayedAt } = input;
+    if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) {
+      return { error: "Enter a rating from 1 to 10 or leave it blank." };
+    }
+    if ([startDate, finishDate].some((date) => date !== "" && (typeof date !== "string" || !validDate(date)))) {
+      return { error: "Enter valid start and finish dates." };
+    }
+    if (!Number.isSafeInteger(replayCount) || replayCount < 0) return { error: "Enter a non-negative whole number of replays." };
+    if (validTimestamp(activityAt)) entry.activityAt = activityAt;
     const appId = steamAppId({ category, external });
     if (appId) {
       entry.steamAppId = appId;
-      const { lastPlayedAt } = input;
-      if (typeof lastPlayedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(lastPlayedAt)
-        && Number.isFinite(Date.parse(lastPlayedAt)) && new Date(lastPlayedAt).toISOString() === lastPlayedAt) {
-        entry.lastPlayedAt = lastPlayedAt;
-      }
+      if (validTimestamp(lastPlayedAt)) entry.lastPlayedAt = lastPlayedAt;
     }
-    return { entry: { ...entry, platform, hours } };
+    return { entry: { ...entry, platform, hours, rating, startDate, finishDate, replayCount } };
   }
   if (category === "anime") {
     const { watched, total } = input;

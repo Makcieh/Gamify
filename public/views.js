@@ -1,5 +1,6 @@
 import { icon } from "./icons.js";
-import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl } from "./entries.js";
+import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl, validDate } from "./entries.js";
+import { isStaleGame, staleGameDays } from "./game-tracking.js";
 import {
   animeProgress, episodesWatched, episodeTotal, gameHours, listOptions,
   normalizeListOptions, projectDueDate, projectProgress, sortAndFilterEntries,
@@ -19,6 +20,7 @@ function statusPill(entry) {
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
 const playedDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
+const trackingDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
 const pageCopy = {
   games: "Keep track of what you’re playing and what’s next.",
   anime: "Track your episodes and pick up where you left off.",
@@ -78,6 +80,13 @@ function entryTags(entry) {
 function gameCard(entry) {
   const hours = gameHours(entry);
   const lastPlayed = Date.parse(entry.lastPlayedAt);
+  const tracking = [
+    Number.isInteger(entry.rating) ? `<span>Rating ${entry.rating}/10</span>` : "",
+    entry.replayCount > 0 ? `<span>${number.format(entry.replayCount)} ${entry.replayCount === 1 ? "replay" : "replays"}</span>` : "",
+    ...[["Started", entry.startDate], ["Finished", entry.finishDate]].map(([label, date]) =>
+      validDate(date) ? `<span>${label} <time datetime="${date}">${trackingDate.format(new Date(date))}</time></span>` : ""),
+  ].join("");
+  const stale = isStaleGame(entry, new Date());
   return `
     <article class="media-card game-card">
       ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
@@ -88,7 +97,10 @@ function gameCard(entry) {
         </div>
         <div class="media-meta"><span>${escapeHtml(entry.platform || "Platform unspecified")}</span><span>${icon("clock")}${hours === null ? "Playtime unknown" : `${number.format(hours)} h played`}</span></div>
         ${Number.isFinite(lastPlayed) ? `<div class="media-meta">Last played <time datetime="${escapeHtml(entry.lastPlayedAt)}">${playedDate.format(lastPlayed)}</time></div>` : ""}
+        ${tracking ? `<div class="game-tracking">${tracking}</div>` : ""}
+        ${entry.notes ? `<p class="game-notes">${escapeHtml(entry.notes)}</p>` : ""}
         ${entryTags(entry)}
+        ${stale ? `<span class="game-stale" title="No recorded play activity for more than ${staleGameDays} days">Inactive ${staleGameDays}+ days</span>` : ""}
       </div>
     </article>`;
 }
@@ -170,7 +182,7 @@ function hero(game, gameCount) {
   return `
     <section class="hero">
       <div class="hero-content">
-        <span class="hero-label"><i></i> Now playing</span>
+        <span class="hero-label"><i></i> ${game.status === "replaying" ? "Replaying" : "Now playing"}</span>
         <h2>${escapeHtml(game.title)}</h2>
         <p>${escapeHtml(game.notes && game.notes.length <= 75 ? game.notes : game.platform || "Game Library")}</p>
         ${openButton(game, `Track progress${icon("arrow")}`, "button primary hero-button")}
@@ -193,7 +205,7 @@ export function dashboard(entries) {
   const games = entries.filter((entry) => entry.category === "games");
   const anime = entries.filter((entry) => entry.category === "anime" && entry.status !== "completed");
   const projects = entries.filter((entry) => entry.category === "projects" && entry.status !== "completed");
-  const playing = games.find((entry) => entry.status === "playing");
+  const playing = games.find((entry) => entry.status === "playing" || entry.status === "replaying");
   return `
     <div class="page-heading category-heading"><div><h1>Dashboard</h1><p>Pick up where you left off.</p></div>
       <button class="button secondary" type="button" data-action="backup">Backup &amp; restore</button>
@@ -277,9 +289,10 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
     anime: ["mal-account", "MyAnimeList"],
   }[category];
   const integrationButton = integration ? `<button type="button" class="button secondary" data-action="${integration[0]}">${integration[1]}</button>` : "";
+  const picker = category === "games" ? '<button type="button" class="button secondary" data-action="pick-game">Pick my next game</button>' : "";
   return `
     <div class="page-heading category-heading"><div><h1>${details.label}</h1><p>${pageCopy[category]}</p></div><div class="category-actions">
-      ${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
+      ${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
     </div></div>
     <div class="filters" aria-label="Filter by status">${options.map(([id, label]) =>
       `<button class="filter${status === id ? " selected" : ""}" type="button" aria-pressed="${status === id}" data-filter="${id}">${label}</button>`

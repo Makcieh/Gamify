@@ -16,6 +16,14 @@ Add shared tags from any entry editor. The tag field suggests tags from the whol
 
 Browser upgrades carry forward existing entries and save the versioned format on the next write. For existing D1 deployments, apply the migrations before deploying the upgraded Worker.
 
+## Track games
+
+Edit a game to set its rating, notes or short review, start and finish dates, and replay count. Use **Wishlist** for games you want to add to your library and **Replaying** for another playthrough. **Pick my next game** draws from Backlog, with optional platform and tag filters. **Start playing** sets today's start date and moves the game to Playing.
+
+Playing and Paused games show an inactivity indicator after more than 60 days of known inactivity. Gamify checks the most recent Steam play time, recorded status or hours change, and start date. Games without dated activity stay unflagged.
+
+Existing D1 workspaces should apply migration `0005_game_tracking.sql` before deploying the tracking update.
+
 ## Import games and anime
 
 ### Steam

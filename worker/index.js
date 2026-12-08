@@ -1,6 +1,8 @@
 import { externalEntryId, validateEntry } from "../public/entries.js";
+import { recordsGameActivity } from "../public/game-tracking.js";
 import { importBatchSize, importedGames } from "../public/import-data.js";
 import { animeSearch, steamLibrary } from "./catalogs.js";
+import { startGame, updateGame } from "./games.js";
 import { json, readJson, RequestError } from "./http.js";
 import { malRoute } from "./mal.js";
 import { syncSteam } from "./steam-sync.js";
@@ -21,22 +23,22 @@ async function entriesRoute(request, env, id) {
   const creating = request.method === "POST" && !id;
   const updating = request.method === "PATCH" && id;
   if (!creating && !updating) throw new RequestError(405, "This method is unavailable.");
-  const { entry, error } = validateEntry(await readJson(request));
+  const input = await readJson(request);
+  const { entry, error } = validateEntry(input);
   if (error) throw new RequestError(400, error);
 
   if (creating) {
     const entryId = externalEntryId(entry.external) || crypto.randomUUID();
+    if (!entry.activityAt && recordsGameActivity(null, entry)) entry.activityAt = new Date().toISOString();
     const { meta } = await env.DB.prepare("INSERT INTO entries (id, data) VALUES (?, ?) ON CONFLICT(id) DO NOTHING")
       .bind(entryId, JSON.stringify(entry)).run();
     if (!meta.changes) throw new RequestError(409, "This title is already in your library.");
     return json({ ...entry, id: entryId }, 201);
   }
 
+  if (entry.category === "games") return await updateGame(env.DB, id, input, entry);
   const row = await env.DB.prepare(
-    `UPDATE entries SET data = json_patch(
-      json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')),
-      json_object('steamAppId', json_extract(data, '$.steamAppId'), 'lastPlayedAt', json_extract(data, '$.lastPlayedAt'))
-    ) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data`,
+    "UPDATE entries SET data = json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data",
   ).bind(JSON.stringify(entry), id, entry.category).first();
   if (!row) throw new RequestError(404, "Entry not found in this category.");
   return json({ ...JSON.parse(row.data), id });
@@ -72,6 +74,11 @@ export default {
     try {
       const entries = /^\/api\/entries(?:\/([a-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (entries) return await entriesRoute(request, env, entries[1]);
+      const game = /^\/api\/games\/([a-z0-9-]{1,64})\/start$/.exec(url.pathname);
+      if (game && method === "POST") {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        return await startGame(request, env.DB, game[1]);
+      }
       if (url.pathname === "/api/anime/search" && method === "GET") return await animeSearch(url);
       if (url.pathname === "/api/steam" && method === "POST") {
         const body = request.headers.has("Content-Type") ? await readJson(request, 1000) : undefined;

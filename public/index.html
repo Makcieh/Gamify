@@ -97,6 +97,27 @@
         <button class="button primary" type="button" id="backup-confirm" hidden>Merge backup</button>
       </div>
     </dialog>
+    <dialog id="game-picker" aria-labelledby="picker-title">
+      <div class="dialog-header">
+        <h2 id="picker-title">Pick my next game</h2>
+        <button class="icon-button" type="button" id="picker-close" aria-label="Close game picker"><span data-icon="x"></span></button>
+      </div>
+      <div class="dialog-fields">
+        <div class="form-grid">
+          <label>Platform<select id="picker-platform" autofocus></select></label>
+          <label>Tag<select id="picker-tag"></select></label>
+        </div>
+        <div class="picker-result" role="status" aria-atomic="true">
+          <h3 id="picker-result"></h3>
+          <p id="picker-details" hidden></p>
+        </div>
+      </div>
+      <p id="picker-error" class="form-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button secondary" type="button" id="picker-roll">Roll again</button>
+        <button class="button primary" type="button" id="picker-start">Start playing</button>
+      </div>
+    </dialog>
     <div id="toast" class="toast" hidden>
       <span id="toast-message" role="status"></span>
       <button class="button secondary" type="button" id="toast-undo" hidden>Undo</button>

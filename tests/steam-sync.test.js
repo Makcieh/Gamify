@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
-import { steamCoverUrl } from "../public/entries.js";
+import { gameTrackingDefaults, steamCoverUrl } from "../public/entries.js";
 import { applySteamSync, prepareSteamSync } from "../public/steam-sync.js";
 import { migrateWorkspace, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
@@ -40,9 +40,9 @@ test("re-sync changes Steam fields, preserves personal edits, and repeats as unc
   assert.equal(legacy.updated[0].external.id, "000550");
 });
 
-test("version 2 backups migrate App IDs and version 3 preserves Steam play and artwork metadata", () => {
+test("version 2 and 3 backups migrate game data and preserve Steam play and artwork metadata", () => {
   const workspace = { schemaVersion: 2, entries: [personal], savedLists: [] };
-  assert.deepEqual(migrateWorkspace(workspace).entries, [{ ...personal, steamAppId: "550" }]);
+  assert.deepEqual(migrateWorkspace(workspace).entries, [{ ...gameTrackingDefaults, ...personal, steamAppId: "550" }]);
   const [saved] = prepareSteamSync([imported], [personal]).updated;
   const backup = validateBackup({ schemaVersion: 3, entries: [saved], savedLists: [] });
   assert.equal(backup.entries[0].steamAppId, "550");
@@ -108,6 +108,7 @@ test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview rev
     const { id, ...data } = personal;
     await DB.prepare("INSERT INTO entries (id, data) VALUES (?, ?)").bind(id, JSON.stringify(data)).run();
     await applyMigration("0004_steam_metadata.sql");
+    await applyMigration("0005_game_tracking.sql");
     assert.equal((await DB.prepare("SELECT json_extract(data, '$.steamAppId') AS appId FROM entries WHERE id = ?").bind(id).first()).appId, "550");
     const readWorkspace = async () => (await request("/api/entries", undefined, "GET", { DB })).json();
     const original = await readWorkspace();
@@ -119,7 +120,7 @@ test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview rev
     const after = await readWorkspace();
     assert.equal(after.entries.length, 2);
     const refreshed = after.entries.find((entry) => entry.id === id);
-    assert.deepEqual(refreshed, { ...personal, steamAppId: "550", hours: 32, lastPlayedAt, external: { ...personal.external, cover } });
+    assert.deepEqual(refreshed, { ...gameTrackingDefaults, ...personal, steamAppId: "550", hours: 32, lastPlayedAt, external: { ...personal.external, cover } });
     const edited = await request("/api/entries/" + id, {
       category: "games", title: personal.title, platform: personal.platform, status: personal.status, hours: 32, notes: "Edited",
     }, "PATCH", { DB });
@@ -128,6 +129,28 @@ test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview rev
     assert.equal(editedGame.steamAppId, "550");
     assert.equal(editedGame.lastPlayedAt, lastPlayedAt);
     assert.equal(editedGame.external.cover, cover);
+    assert.equal(editedGame.rating, personal.rating);
+    assert.equal(editedGame.startDate, personal.startDate);
+    assert.equal(editedGame.activityAt, undefined);
+
+    const tracked = await request("/api/entries/" + id, {
+      ...editedGame, status: "replaying", rating: null, finishDate: "2026-12-01", replayCount: 2,
+    }, "PATCH", { DB });
+    const replaying = await tracked.json();
+    assert.equal(tracked.status, 200);
+    assert.equal(replaying.rating, null);
+    assert.equal(replaying.finishDate, "2026-12-01");
+    assert.equal(replaying.replayCount, 2);
+    assert.ok(Number.isFinite(Date.parse(replaying.activityAt)));
+
+    const start = () => request("/api/games/steam-570/start", { startDate: "2026-12-08" }, "POST", { DB });
+    const attempts = await Promise.all([start(), start()]);
+    assert.deepEqual(attempts.map(({ status }) => status).sort(), [200, 409]);
+    const playing = await attempts.find(({ status }) => status === 200).json();
+    assert.equal(playing.status, "playing");
+    assert.equal(playing.startDate, "2026-12-08");
+    assert.equal(playing.steamAppId, "570");
+    assert.equal(playing.lastPlayedAt, lastPlayedAt);
   } finally {
     await runtime.dispose();
   }
