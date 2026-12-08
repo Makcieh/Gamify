@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { dashboardData } from "./dashboard-data.js";
 import { isStaleAnime, staleAnimeDays } from "./anime-tracking.js";
 import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl, validDate } from "./entries.js";
 import { isStaleGame, staleGameDays } from "./game-tracking.js";
@@ -36,10 +37,6 @@ function addButton(category, label = `Add ${sections[category].singular}`) {
 
 function openButton(entry, content, className, label = "") {
   return `<button type="button" class="${className}" data-action="edit" data-id="${escapeHtml(entry.id)}"${label ? ` aria-label="${escapeHtml(label)}"` : ""}>${content}</button>`;
-}
-
-function sectionLink(category, label = "View all") {
-  return `<a class="section-link" href="#${category}" aria-label="${label} · ${sections[category].label}">${label}${icon("arrow")}</a>`;
 }
 
 function artwork(entry) {
@@ -188,19 +185,19 @@ function projectDetails(entry, now) {
     ${links ? `<div class="project-links">${links}</div>` : ""}`;
 }
 
-function projectRow(entry, compact = false, now = new Date()) {
+function projectRow(entry, now) {
   const percent = projectProgress(entry);
   return `
-    <article class="project-row ${compact ? "project-compact" : ""}">
+    <article class="project-row">
       <span class="project-icon">${icon("folder")}</span>
       <div class="project-text">
         ${openButton(entry, escapeHtml(entry.title), "entry-name")}
-        ${compact ? "" : projectDetails(entry, now)}
+        ${projectDetails(entry, now)}
       </div>
       ${statusPill(entry)}
       <div class="project-progress">${percent === null ? "<span>Unknown</span>" : `${progress(percent)}<span>${percent}%</span>`}</div>
-      ${compact ? "" : `<div class="project-date">${projectDate(entry, now)}</div>`}
-      ${openButton(entry, icon(compact ? "chevron" : "edit"), "icon-button row-edit", `Edit ${entry.title}`)}
+      <div class="project-date">${projectDate(entry, now)}</div>
+      ${openButton(entry, icon("edit"), "icon-button row-edit", `Edit ${entry.title}`)}
     </article>`;
 }
 
@@ -229,22 +226,8 @@ function projectBoard(entries, now) {
   }).join("")}</div>`;
 }
 
-function animeRow(entry) {
-  return `
-    <article class="watch-row">
-      <div class="watch-cover">${artwork(entry)}</div>
-      <div class="watch-text">
-        ${openButton(entry, escapeHtml(entry.title), "entry-name")}
-        <p>${episodeCount(entry)}</p>
-        ${episodesProgress(entry)}
-      </div>
-      ${openButton(entry, icon("chevron"), "icon-button row-edit", `Edit ${entry.title}`)}
-    </article>`;
-}
-
-function emptyState(title, iconName, action = "", compact = false) {
-  const heading = compact ? `<p>${title}</p>` : `<h2>${title}</h2>`;
-  return `<div class="empty-state${compact ? " empty-compact" : ""}"><span class="empty-icon">${icon(iconName)}</span>${heading}${action}</div>`;
+function emptyState(title, iconName, action = "") {
+  return `<div class="empty-state"><span class="empty-icon">${icon(iconName)}</span><h2>${title}</h2>${action}</div>`;
 }
 
 function emptyCategory(category) {
@@ -253,55 +236,96 @@ function emptyCategory(category) {
     details.icon, addButton(category, category === "anime" ? "Add a show" : `Add a ${details.singular}`));
 }
 
-function hero(game, gameCount) {
-  if (!game) {
-    if (gameCount) {
-      return `<section class="hero"><div class="hero-content"><h2>Nothing in progress</h2>
-        <p>Choose a game and set its status to Playing.</p><a class="button primary" href="#games">Open Game Library${icon("arrow")}</a></div></section>`;
-    }
-    return `<section class="hero"><div class="hero-content"><h2>Build your game library</h2>
-      <p>Add a game to track what you’re playing.</p>${addButton("games", "Add a game")}</div></section>`;
-  }
-  return `
-    <section class="hero">
-      <div class="hero-content">
-        <span class="hero-label"><i></i> ${game.status === "replaying" ? "Replaying" : "Now playing"}</span>
-        <h2>${escapeHtml(game.title)}</h2>
-        <p>${escapeHtml(game.notes && game.notes.length <= 75 ? game.notes : game.platform || "Game Library")}</p>
-        ${openButton(game, `Track progress${icon("arrow")}`, "button primary hero-button")}
-      </div>
-      <div class="hero-metadata">${icon("clock")}<span>${number.format(game.hours)} hours played</span></div>
-    </section>`;
+const chartMonth = new Intl.DateTimeFormat(undefined, { month: "short" });
+const fullChartMonth = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
+const dashboardCategories = { games: "Game", anime: "Anime", projects: "Project" };
+const dashboardPreviewLength = 4;
+
+function dashboardEntry(entry, reasons = []) {
+  const { category } = entry;
+  const section = sections[category];
+  const amount = category === "games" ? gameHours(entry) : projectProgress(entry);
+  const progressText = category === "anime" ? episodeCount(entry) : amount === null ? "Progress unknown"
+    : category === "games" ? `${number.format(amount)} h played` : `${amount}% complete`;
+  const art = reasons.length || category === "projects" ? icon(section.icon) : artwork(entry);
+  const badges = reasons.map(({ label, tone, date }) => `<span class="dashboard-reason reason-${tone}">${label}
+    ${date ? `<time datetime="${date}">${shortDate.format(new Date(date))}</time>` : ""}</span>`).join("");
+  return `<li>${openButton(entry, `
+    <span class="dashboard-thumb dashboard-${category}" aria-hidden="true">${art}</span>
+    <span class="dashboard-entry-text"><strong>${escapeHtml(entry.title)}</strong>
+      <span class="dashboard-entry-meta">${dashboardCategories[category]}${badges ? "" : ` · ${progressText}`}</span>
+      ${badges ? `<span class="dashboard-reasons">${badges}</span>` : ""}
+    </span>${icon("chevron")}`, "entry-name dashboard-entry")}</li>`;
 }
 
-function subPanel(category, items) {
-  const details = sections[category];
-  const rows = category === "anime" ? items.map(animeRow) : items.map((entry) => projectRow(entry, true));
-  return `
-    <section class="summary-panel">
-      <div class="summary-heading"><h2><span class="panel-icon ${category}-icon">${icon(details.icon)}</span>${details.label}</h2>${sectionLink(category)}</div>
-      <div class="summary-body">${rows.join("") || emptyState(category === "anime" ? "No active shows" : "No active projects", details.icon, "", true)}</div>
-    </section>`;
+function dashboardList(id, heading, symbol, items, empty) {
+  const rows = items.slice(0, dashboardPreviewLength);
+  const remaining = items.slice(dashboardPreviewLength);
+  return `<section class="dashboard-panel dashboard-queue" aria-labelledby="${id}">
+    <h2 id="${id}"><span class="dashboard-heading-icon">${icon(symbol)}</span>${heading} <span class="count">${items.length}</span></h2>
+    ${rows.length ? `<ul class="dashboard-entries">${rows.join("")}</ul>` : `<p class="dashboard-empty">${empty}</p>`}
+    ${remaining.length ? `<details class="dashboard-more"><summary>Show ${remaining.length} more</summary>
+      <ul class="dashboard-entries">${remaining.join("")}</ul></details>` : ""}
+  </section>`;
 }
 
-export function dashboard(entries) {
-  const games = entries.filter((entry) => entry.category === "games");
-  const anime = entries.filter((entry) => entry.category === "anime" && entry.status !== "completed");
-  const projects = entries.filter((entry) => entry.category === "projects" && entry.status !== "completed");
-  const playing = games.find((entry) => entry.status === "playing" || entry.status === "replaying");
+function playtimeChart(months) {
+  const max = Math.max(...months.map(({ hours }) => hours));
+  return `<section class="dashboard-panel" aria-labelledby="dashboard-playtime">
+    <h3 id="dashboard-playtime">Game hours by month</h3>
+    <p class="dashboard-caption">Recorded playtime over the last six months</p>
+    ${max ? `<ul class="dashboard-monthly">${months.map(({ key, date, hours }) => {
+      const amount = hours > 0 && hours < 0.05 ? "&lt;0.1" : number.format(hours);
+      const height = hours > 0 ? Math.max(2, hours / max * 100) : 0;
+      return `<li data-month="${key}">
+        <span class="dashboard-month-value">${hours ? `${amount} h` : "0 h"}</span>
+        <span class="dashboard-month-bar" aria-hidden="true"><i style="--bar-size:${height}%"></i></span>
+        <time datetime="${key}" aria-label="${escapeHtml(fullChartMonth.format(date))}">${escapeHtml(chartMonth.format(date))}</time>
+      </li>`;
+    }).join("")}</ul>` : '<p class="dashboard-empty">No playtime recorded in these months yet.</p>'}
+  </section>`;
+}
+
+function genreChart({ tagged, total, genres }) {
+  const max = genres[0]?.count;
+  const genreRow = ({ label, count }) => `<li>
+    <span>${escapeHtml(label)}</span><strong>${count}</strong>
+    <span class="dashboard-genre-bar" aria-hidden="true"><i style="--bar-size:${count / max * 100}%"></i></span></li>`;
+  return `<section class="dashboard-panel" aria-labelledby="dashboard-genres">
+    <h3 id="dashboard-genres">Anime genres</h3>
+    <p class="dashboard-caption">${tagged} of ${total} ${total === 1 ? "show" : "shows"} ${tagged === 1 ? "has" : "have"} recorded genres</p>
+    ${max ? `<ul class="dashboard-genres">${genres.slice(0, 4).map(genreRow).join("")}</ul>`
+      : '<p class="dashboard-empty">Add genres to a show to see the breakdown.</p>'}
+    ${genres.length > 4 ? `<details class="dashboard-more"><summary>Show ${genres.length - 4} more genres</summary>
+      <ul class="dashboard-genres">${genres.slice(4).map(genreRow).join("")}</ul></details>` : ""}
+  </section>`;
+}
+
+export function dashboard(entries, now = new Date()) {
+  const data = dashboardData(entries, now);
+  const { active, attention, backlog, tracked, completed, episodesThisWeek, completedProjectsThisMonth } = data;
+  const stats = [
+    ["completion", "Completion rate", tracked ? `${Math.round(completed * 100 / tracked)}%` : "—", `${completed} of ${tracked} tracked ${tracked === 1 ? "entry" : "entries"}`],
+    ["backlog", "Backlog size", Object.values(backlog).reduce((sum, count) => sum + count, 0),
+      `${backlog.games} ${backlog.games === 1 ? "game" : "games"} · ${backlog.anime} anime · ${backlog.projects} ${backlog.projects === 1 ? "project" : "projects"}`],
+    ["episodes", "Episodes watched", episodesThisWeek, "Logged since Monday"],
+    ["projects", "Projects completed", completedProjectsThisMonth, "Recorded this month"],
+  ];
   return `
-    <div class="page-heading category-heading"><div><h1>Dashboard</h1><p>Pick up where you left off.</p></div>
+    <div class="page-heading category-heading"><h1>Dashboard</h1>
       <button class="button secondary" type="button" data-action="backup">Backup &amp; restore</button>
     </div>
-    ${hero(playing, games.length)}
-    <section class="library-section">
-      <div class="section-heading"><h2>Game Library <span class="count">${games.length}</span></h2>${sectionLink("games")}</div>
-      ${games.length ? `<div class="media-grid">${games.slice(0, 3).map(gameCard).join("")}</div>` : emptyCategory("games")}
-    </section>
-    <div class="summary-grid">
-      ${subPanel("anime", anime.slice(0, 2))}
-      ${subPanel("projects", projects.slice(0, 2))}
-    </div>`;
+    <div class="dashboard-grid">
+      ${dashboardList("dashboard-active", "Currently active", "play", active.map((entry) => dashboardEntry(entry)), "Nothing is in progress right now.")}
+      ${dashboardList("dashboard-attention", "Needs attention", "clock", attention.map(({ entry, reasons }) => dashboardEntry(entry, reasons)), "Nothing needs attention right now.")}
+    </div>
+    <section class="dashboard-stats" aria-labelledby="dashboard-stats">
+      <h2 id="dashboard-stats">Workspace stats</h2>
+      <dl class="dashboard-metrics">${stats.map(([key, label, value, detail]) => `<div class="dashboard-metric" data-stat="${key}">
+        <dt>${label}</dt><dd><strong>${value}</strong><small>${detail}</small></dd>
+      </div>`).join("")}</dl>
+      <div class="dashboard-grid dashboard-charts">${playtimeChart(data.monthlyPlaytime)}${genreChart(data.animeGenres)}</div>
+    </section>`;
 }
 
 function listToolbar(category, entries, options, resultCount, expanded, total = entries.length) {
@@ -367,7 +391,7 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
     : archived ? emptyState("No archived projects", details.icon, "") : emptyCategory(category);
   if (visible.length) {
     content = category === "projects" ? (view === "board" ? projectBoard(visible, now)
-      : `<div class="project-list">${visible.map((entry) => projectRow(entry, false, now)).join("")}</div>`)
+      : `<div class="project-list">${visible.map((entry) => projectRow(entry, now)).join("")}</div>`)
       : `<div class="media-grid">${visible.map((entry) => category === "anime" ? animeCard(entry, airingResults?.get(entry.id), now) : gameCard(entry)).join("")}</div>`;
   }
   const integration = {

@@ -1,13 +1,13 @@
 import { animeTrackingDefaults, externalEntryId, gameTrackingDefaults, steamAppId, validateEntry } from "./entries.js";
 import { projectDefaults } from "./project-tracking.js";
 
-export const schemaVersion = 6;
+export const schemaVersion = 7;
 export const backupMaxSize = 10_000_000;
 const recordId = /^[a-z0-9-]{1,64}$/;
 
 export function migrateWorkspace(source) {
   const data = Array.isArray(source) ? { schemaVersion: 1, entries: source } : source;
-  if (![1, 2, 3, 4, 5, schemaVersion].includes(data?.schemaVersion)) {
+  if (![1, 2, 3, 4, 5, 6, schemaVersion].includes(data?.schemaVersion)) {
     throw new Error("This workspace uses an unsupported schema version.");
   }
   if (!Array.isArray(data.entries) || ((data.schemaVersion >= 2 || data.savedLists !== undefined) && !Array.isArray(data.savedLists))) {
@@ -32,6 +32,13 @@ export function migrateWorkspace(source) {
   }
   if (data.schemaVersion < 6) {
     entries = entries.map((entry) => entry?.category === "projects" ? { ...projectDefaults, ...entry } : entry);
+  }
+  if (data.schemaVersion < 7) {
+    entries = entries.map((entry) => {
+      if (entry?.category === "games") return { playSecondsByMonth: {}, ...entry };
+      if (entry?.category === "anime") return { episodesByDate: {}, ...entry };
+      return entry;
+    });
   }
   return { schemaVersion, entries, savedLists: data.savedLists ?? [], revision: data.revision ?? 0 };
 }

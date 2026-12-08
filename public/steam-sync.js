@@ -1,7 +1,8 @@
+import { recordSteamHours } from "./activity-history.js";
 import { steamAppId } from "./entries.js";
 import { importedGames } from "./import-data.js";
 
-export function prepareSteamSync(records, entries) {
+export function prepareSteamSync(records, entries, historyMonths) {
   if (!Array.isArray(records)) throw new Error("Steam returned an invalid game list.");
   const current = new Map(entries.flatMap((entry) => {
     const id = steamAppId(entry);
@@ -18,10 +19,13 @@ export function prepareSteamSync(records, entries) {
   }
   for (const [appId, { entry, refreshHours }] of games) {
     const previous = current.get(appId);
+    const confirmedPlaytime = Boolean(refreshHours && entry.lastPlayedAt);
     if (!previous) {
       const id = "steam-" + appId;
       if (ids.has(id)) throw new Error("A saved entry already uses this Steam game’s ID.");
-      added.push({ ...entry, id, external: { ...entry.external, id: appId } });
+      const { steamHoursTracked, ...record } = entry;
+      const game = { ...record, id, external: { ...record.external, id: appId }, playSecondsByMonth: {} };
+      added.push(historyMonths && confirmedPlaytime ? recordSteamHours(undefined, game, true, historyMonths) : game);
       continue;
     }
     const next = { ...previous, steamAppId: appId };
@@ -34,7 +38,7 @@ export function prepareSteamSync(records, entries) {
       && next.external === previous.external && next.steamAppId === previous.steamAppId) {
       unchanged++;
     } else {
-      updated.push(next);
+      updated.push(historyMonths ? recordSteamHours(previous, next, confirmedPlaytime, historyMonths) : next);
     }
   }
   return { added, updated, unchanged };

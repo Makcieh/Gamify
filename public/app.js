@@ -1,3 +1,4 @@
+import { recordGameHours, steamMonthFormatter } from "./activity-history.js";
 import { logAnimeEpisodes, saveAnime } from "./anime-tracking.js";
 import { setupAnimeTools } from "./anime-tools.js";
 import { setupBackupDialog } from "./backup-dialog.js";
@@ -153,7 +154,10 @@ async function persist(id, value) {
     const options = { method };
     if (value) {
       options.headers = { "Content-Type": "application/json" };
-      options.body = JSON.stringify(value.category === "anime" ? { ...value, watchDate: localDate(new Date()) } : value);
+      const today = localDate(new Date());
+      const fields = { anime: "watchDate", games: "playDate" };
+      const field = fields[value.category];
+      options.body = JSON.stringify(field ? { ...value, [field]: today } : value);
     }
     const stored = await request(id ? `/${encodeURIComponent(id)}` : "", options);
     const index = value ? -1 : entries.findIndex((entry) => entry.id === id);
@@ -177,7 +181,16 @@ async function persist(id, value) {
       }
       data = saveProject(original, value, new Date());
     }
-    const stored = data && { ...(data.category === "projects" ? {} : original), ...data, id: id || newId || crypto.randomUUID() };
+    let stored = data && { ...(data.category === "projects" ? {} : original), ...data, id: id || newId || crypto.randomUUID() };
+    if (stored?.category === "games") {
+      if (original && value.expectedHours !== undefined && original.hours !== value.expectedHours) {
+        throw new Error("This game changed. Reopen it to see the latest playtime.");
+      }
+      // Form validation supplies empty history for new records; edits keep the saved history.
+      const { expectedHours, ...game } = stored;
+      game.playSecondsByMonth = original?.playSecondsByMonth ?? {};
+      stored = recordGameHours(original, game, localDate(new Date()));
+    }
     if (stored && recordsGameActivity(original, stored)) stored.activityAt = new Date().toISOString();
     if (!value) deleted = { entry: original, index };
     return { ...current, entries: applyChange(current.entries, id, stored) };
@@ -219,7 +232,10 @@ async function importGames(records) {
       for (const { entry, id, refreshHours } of games) {
         const previous = current.get(id);
         if (!previous) added.push({ ...entry, id });
-        else if (refreshHours) current.set(id, { ...previous, hours: entry.hours });
+        else if (refreshHours && previous.hours !== entry.hours) {
+          const { steamHoursTracked, ...game } = previous;
+          current.set(id, { ...game, hours: entry.hours });
+        }
       }
       return { ...workspace, entries: [...added, ...current.values()] };
     });
@@ -233,8 +249,9 @@ async function getWorkspace() {
 }
 
 async function confirmSteamSync(games, preview) {
+  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   if (mode === "cloud") {
-    entries = (await api("/steam/sync", jsonPost({ games, revision: preview.revision }))).entries;
+    entries = (await api("/steam/sync", jsonPost({ games, revision: preview.revision, timeZone }))).entries;
   } else {
     await updateBrowserWorkspace((current) => {
       if (JSON.stringify(current) !== JSON.stringify(preview)) {
@@ -242,7 +259,7 @@ async function confirmSteamSync(games, preview) {
         error.status = 409;
         throw error;
       }
-      const plan = prepareSteamSync(games, current.entries);
+      const plan = prepareSteamSync(games, current.entries, steamMonthFormatter(timeZone));
       return { ...current, entries: applySteamSync(current.entries, plan) };
     });
   }
@@ -551,8 +568,9 @@ form.addEventListener("submit", async (event) => {
     setFormError(error);
     return;
   }
-  await submitChange(editing && entry.category === "projects"
-    ? { ...entry, expectedUpdatedAt: editing.updatedAt ?? null } : entry);
+  if (editing && entry.category === "projects") entry.expectedUpdatedAt = editing.updatedAt ?? null;
+  if (editing && entry.category === "games") entry.expectedHours = editing.hours;
+  await submitChange(entry);
 });
 
 editor.addEventListener("cancel", (event) => {
@@ -807,7 +825,7 @@ main.addEventListener("click", ({ target }) => {
 });
 
 document.addEventListener("click", async (event) => {
-  const link = event.target.closest("[data-nav], .brand, .compact-brand, .section-link");
+  const link = event.target.closest("[data-nav], .brand, .compact-brand");
   if (link && search.value) {
     search.value = "";
     render();

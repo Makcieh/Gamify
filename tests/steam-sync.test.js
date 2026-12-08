@@ -109,6 +109,9 @@ test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview rev
     await DB.prepare("INSERT INTO entries (id, data) VALUES (?, ?)").bind(id, JSON.stringify(data)).run();
     await applyMigration("0004_steam_metadata.sql");
     await applyMigration("0005_game_tracking.sql");
+    await applyMigration("0006_anime_tracking.sql");
+    await applyMigration("0007_project_tracking.sql");
+    await applyMigration("0008_dashboard_activity.sql");
     assert.equal((await DB.prepare("SELECT json_extract(data, '$.steamAppId') AS appId FROM entries WHERE id = ?").bind(id).first()).appId, "550");
     const readWorkspace = async () => (await request("/api/entries", undefined, "GET", { DB })).json();
     const original = await readWorkspace();
@@ -120,7 +123,10 @@ test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview rev
     const after = await readWorkspace();
     assert.equal(after.entries.length, 2);
     const refreshed = after.entries.find((entry) => entry.id === id);
-    assert.deepEqual(refreshed, { ...gameTrackingDefaults, ...personal, steamAppId: "550", hours: 32, lastPlayedAt, external: { ...personal.external, cover } });
+    assert.deepEqual(refreshed, {
+      ...gameTrackingDefaults, ...personal, steamAppId: "550", steamHoursTracked: true, hours: 32, lastPlayedAt,
+      external: { ...personal.external, cover },
+    });
     const edited = await request("/api/entries/" + id, {
       category: "games", title: personal.title, platform: personal.platform, status: personal.status, hours: 32, notes: "Edited",
     }, "PATCH", { DB });
@@ -151,6 +157,23 @@ test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview rev
     assert.equal(playing.startDate, "2026-12-08");
     assert.equal(playing.steamAppId, "570");
     assert.equal(playing.lastPlayedAt, lastPlayedAt);
+
+    const synced = await request("/api/steam/sync", {
+      revision: (await readWorkspace()).revision, timeZone: "Asia/Manila",
+      games: [{ ...imported, hours: 34, lastPlayedAt: "2026-12-08T03:00:00.000Z" }],
+    }, "POST", { DB });
+    assert.equal(synced.status, 200);
+    assert.deepEqual((await synced.json()).entries.find((game) => game.id === id).playSecondsByMonth, { "2026-12": 7200 });
+    const saveHours = (hours, expectedHours) => request("/api/entries/" + id, {
+      ...replaying, hours, expectedHours, playDate: "2026-12-08",
+    }, "PATCH", { DB });
+    assert.equal((await saveHours(35, 32)).status, 409);
+    const manual = await saveHours(35, 34);
+    assert.equal(manual.status, 200);
+    const changed = await manual.json();
+    assert.deepEqual(changed.playSecondsByMonth, { "2026-12": 10800 });
+    assert.equal(changed.lastPlayedAt, "2026-12-08T03:00:00.000Z");
+    assert.equal(changed.steamHoursTracked, undefined);
   } finally {
     await runtime.dispose();
   }

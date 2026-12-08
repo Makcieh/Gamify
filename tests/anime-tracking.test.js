@@ -127,9 +127,12 @@ test("D1 migration and targeted episode and MAL writes preserve personal fields"
     await DB.prepare("INSERT INTO entries (id, data) VALUES (?, ?)")
       .bind("mal-5", JSON.stringify({ ...show, id: undefined, total: null, airing: undefined })).run();
     await migrate("0006_anime_tracking.sql");
+    await migrate("0007_project_tracking.sql");
+    await migrate("0008_dashboard_activity.sql");
     const row = await DB.prepare("SELECT data FROM entries WHERE id = 'mal-5'").first();
     assert.equal(JSON.parse(row.data).total, null);
     assert.equal(JSON.parse(row.data).airing, false);
+    assert.deepEqual(JSON.parse(row.data).episodesByDate, {});
     const origin = "http://localhost";
     function request(path, body, method = body ? "POST" : "GET") {
       return worker.fetch(new Request(origin + path, {
@@ -143,9 +146,11 @@ test("D1 migration and targeted episode and MAL writes preserve personal fields"
     assert.equal(started.status, "watching");
     assert.equal(started.startDate, today);
     assert.equal(started.notes, show.notes);
+    assert.deepEqual(started.episodesByDate, { [today]: 1 });
     const edited = await request("/api/entries/mal-5", { ...started, favorite: true, total: 2 }, "PATCH");
     assert.equal(edited.status, 200);
     const personal = await edited.json();
+    assert.deepEqual(personal.episodesByDate, { [today]: 1 });
     const { revision, schemaVersion: version } = await (await request("/api/entries")).json();
     assert.equal(version, schemaVersion);
     const sync = () => request("/api/anime/import", { records: [{ ...imported, watched: 2 }, { ...imported, id: "9" }], revision });

@@ -1,3 +1,4 @@
+import { validActivityHistory } from "./activity-history.js";
 import {
   projectActivityLimit, projectBlocker, projectDefaults, projectLink, projectLinkTypes, projectPriorities,
   projectStatuses, projectTaskLimit, recordProjectChange,
@@ -22,12 +23,12 @@ export const sections = {
 };
 
 export const artNames = new Set(["astral", "ember", "neon", "skybound", "midnight"]);
-export const gameTrackingDefaults = { rating: null, startDate: "", finishDate: "", replayCount: 0 };
+export const gameTrackingDefaults = { rating: null, startDate: "", finishDate: "", replayCount: 0, playSecondsByMonth: {} };
 export const animeSeasons = ["Winter", "Spring", "Summer", "Fall"];
 export const releaseWeekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 export const animeTrackingDefaults = {
   rating: null, favorite: false, season: "", year: null, studio: "", genres: [], rewatchCount: 0,
-  startDate: "", finishDate: "", lastWatchedDate: "", airing: false, releaseWeekday: "",
+  startDate: "", finishDate: "", lastWatchedDate: "", airing: false, releaseWeekday: "", episodesByDate: {},
 };
 export const steamArtBase = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/";
 const steamAppIdPattern = /^\d{1,10}$/;
@@ -124,7 +125,8 @@ export function validateEntry(input) {
     const platform = typeof input.platform === "string" ? input.platform.trim() : "";
     if (platform.length > 50) return { error: "Keep the platform under 51 characters." };
     if (!Number.isFinite(hours) || hours < 0 || hours > 100000) return { error: "Enter valid hours played." };
-    const { rating = null, startDate = "", finishDate = "", replayCount = 0, activityAt, lastPlayedAt } = input;
+    const { rating = null, startDate = "", finishDate = "", replayCount = 0, activityAt, lastPlayedAt, playSecondsByMonth = {} } = input;
+    if (!validActivityHistory(playSecondsByMonth, category)) return { error: "This game has invalid monthly playtime history." };
     if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) {
       return { error: "Enter a rating from 1 to 10 or leave it blank." };
     }
@@ -137,8 +139,9 @@ export function validateEntry(input) {
     if (appId) {
       entry.steamAppId = appId;
       if (validTimestamp(lastPlayedAt)) entry.lastPlayedAt = lastPlayedAt;
+      if (entry.lastPlayedAt && input.steamHoursTracked === true) entry.steamHoursTracked = true;
     }
-    return { entry: { ...entry, platform, hours, rating, startDate, finishDate, replayCount } };
+    return { entry: { ...entry, platform, hours, rating, startDate, finishDate, replayCount, playSecondsByMonth } };
   }
   if (category === "anime") {
     const { watched, total } = input;
@@ -148,7 +151,7 @@ export function validateEntry(input) {
     }
     const {
       rating = null, favorite = false, season = "", year = null, rewatchCount = 0,
-      startDate = "", finishDate = "", lastWatchedDate = "", airing = false, releaseWeekday = "", updatedAt,
+      startDate = "", finishDate = "", lastWatchedDate = "", airing = false, releaseWeekday = "", updatedAt, episodesByDate = {},
     } = input;
     const studio = typeof input.studio === "string" ? input.studio.trim() : "";
     if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) {
@@ -165,6 +168,7 @@ export function validateEntry(input) {
       return { error: "Enter valid start, finish, and last watched dates." };
     }
     if (releaseWeekday !== "" && !releaseWeekdays.includes(releaseWeekday)) return { error: "Choose a valid release weekday." };
+    if (!validActivityHistory(episodesByDate, category)) return { error: "This show has invalid episode history." };
     if (validTimestamp(updatedAt)) entry.updatedAt = updatedAt;
     let genres;
     try {
@@ -174,7 +178,7 @@ export function validateEntry(input) {
     }
     return { entry: {
       ...entry, watched, total, rating, favorite, season, year, studio, genres, rewatchCount,
-      startDate, finishDate, lastWatchedDate, airing, releaseWeekday,
+      startDate, finishDate, lastWatchedDate, airing, releaseWeekday, episodesByDate,
     } };
   }
 

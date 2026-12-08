@@ -16,6 +16,16 @@ Add shared tags from any entry editor. The tag field suggests tags from the whol
 
 Browser upgrades carry forward existing entries and save the versioned format on the next write. For existing D1 deployments, apply the migrations before deploying the upgraded Worker.
 
+## Dashboard
+
+**Currently active** shows Playing games, Watching anime, and In progress projects. **Needs attention** shows overdue or blocked projects and games or anime with a recorded inactivity warning. Select an entry to open its editor.
+
+The dashboard shows the backlog across all three sections and the share of tracked entries marked Completed. Wishlist games are excluded from the completion rate. Completed projects count in the month of their saved completion date, including archived projects. Genre counts use the genres recorded on anime entries.
+
+The six-month playtime chart counts increases made when editing hours on an existing game and Steam increases between two confirmed last-played dates in the same local calendar month. The episode total counts changes logged on existing shows since Monday. A decrease reduces that month’s recorded game hours or that day’s episode count, down to zero. Starting a rewatch keeps the earlier episode count in the activity history. Starting totals, undated older activity, Playnite totals, and MyAnimeList imports stay in the library totals.
+
+Apply `0008_dashboard_activity.sql` before deploying to an existing D1 workspace. New activity is included in JSON backups.
+
 ## Track games
 
 Edit a game to set its rating, notes or short review, start and finish dates, and replay count. Use **Wishlist** for games you want to add to your library and **Replaying** for another playthrough. **Pick my next game** draws from Backlog, with optional platform and tag filters. **Start playing** sets today's start date and moves the game to Playing.

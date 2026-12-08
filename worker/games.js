@@ -1,28 +1,29 @@
+import { recordGameHours } from "../public/activity-history.js";
 import { validDate } from "../public/entries.js";
-import { activeGameStatus } from "../public/game-tracking.js";
+import { localDate, recordsGameActivity } from "../public/game-tracking.js";
 import { json, readJson, RequestError } from "./http.js";
 
 export async function updateGame(db, id, input, entry) {
-  const { title, status, notes, tags, platform, hours, rating } = entry;
-  const changes = { title, status, notes, tags, platform, hours };
-  for (const field of ["startDate", "finishDate", "replayCount"]) {
+  const row = await db.prepare(
+    "SELECT data FROM entries WHERE id = ? AND json_extract(data, '$.category') = 'games'",
+  ).bind(id).first();
+  if (!row) throw new RequestError(404, "Entry not found in this category.");
+  const previous = JSON.parse(row.data);
+  const conflict = "This game changed. Reopen it to see the latest playtime.";
+  if (input.expectedHours !== undefined && previous.hours !== input.expectedHours) throw new RequestError(409, conflict);
+  const { title, status, notes, tags, platform, hours } = entry;
+  const changes = { ...previous, title, status, notes, tags, platform, hours };
+  for (const field of ["startDate", "finishDate", "replayCount", "rating"]) {
     if (Object.hasOwn(input, field)) changes[field] = entry[field];
   }
-  const row = await db.prepare(`
-    UPDATE entries SET data = json_set(
-      json_patch(
-        CASE WHEN json_extract(data, '$.hours') IS NOT ?
-          OR (? AND json_extract(data, '$.status') IS NOT ?)
-          THEN json_set(data, '$.activityAt', ?) ELSE data END,
-        ?
-      ),
-      '$.rating', CASE WHEN ? THEN ? ELSE json_extract(data, '$.rating') END
-    ) WHERE id = ? AND json_extract(data, '$.category') = 'games'
-    RETURNING data
-  `).bind(hours, Number(activeGameStatus(status)), status, new Date().toISOString(), JSON.stringify(changes),
-    Number(Object.hasOwn(input, "rating")), rating, id).first();
-  if (!row) throw new RequestError(404, "Entry not found in this category.");
-  return json({ ...JSON.parse(row.data), id });
+  const now = new Date();
+  const today = validDate(input.playDate) ? input.playDate : localDate(now);
+  if (recordsGameActivity(previous, changes)) changes.activityAt = now.toISOString();
+  const next = recordGameHours(previous, changes, today);
+  const saved = await db.prepare("UPDATE entries SET data = ? WHERE id = ? AND data = ? RETURNING id")
+    .bind(JSON.stringify(next), id, row.data).first();
+  if (!saved) throw new RequestError(409, conflict);
+  return json({ ...next, id });
 }
 
 export async function startGame(request, db, id) {

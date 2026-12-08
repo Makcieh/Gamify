@@ -32,6 +32,10 @@ async function entriesRoute(request, env, id) {
 
   if (creating) {
     if (entry.category === "anime") entry = saveAnime(null, input, new Date(), validDate(input.watchDate) ? input.watchDate : undefined);
+    if (entry.category === "games") {
+      entry.playSecondsByMonth = {};
+      delete entry.steamHoursTracked;
+    }
     if (entry.category === "projects") {
       try {
         entry = saveProject(null, input, new Date());
@@ -65,10 +69,14 @@ async function importRoute(request, env) {
     throw new RequestError(400, error.message);
   }
   const insert = "INSERT INTO entries (id, data) VALUES (?, ?) ON CONFLICT(id)";
-  const updateHours = "DO UPDATE SET data = json_set(entries.data, '$.hours', json_extract(excluded.data, '$.hours'))";
-  await env.DB.batch(parsed.map(({ entry, id, refreshHours }) =>
-    env.DB.prepare(`${insert} ${refreshHours ? updateHours : "DO NOTHING"}`).bind(id, JSON.stringify(entry))
-  ));
+  const updateHours = `DO UPDATE SET data = json_set(json_remove(entries.data, '$.steamHoursTracked'),
+    '$.hours', json_extract(excluded.data, '$.hours'))
+    WHERE json_extract(entries.data, '$.hours') IS NOT json_extract(excluded.data, '$.hours')`;
+  await env.DB.batch(parsed.map(({ entry, id, refreshHours }) => {
+    const { steamHoursTracked, ...game } = entry;
+    return env.DB.prepare(`${insert} ${refreshHours ? updateHours : "DO NOTHING"}`)
+      .bind(id, JSON.stringify({ ...game, playSecondsByMonth: {} }));
+  }));
   return json({ imported: parsed.length });
 }
 
