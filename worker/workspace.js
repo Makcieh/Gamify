@@ -18,7 +18,7 @@ export async function readWorkspace(db) {
 }
 
 export async function restoreEntry(request, db) {
-  const { entry: raw, createdAt } = await readJson(request) || {};
+  const { entry: raw, createdAt } = await readJson(request, 65000) || {};
   let entry;
   try {
     entry = validateWorkspaceEntry(raw);

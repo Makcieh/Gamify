@@ -1,4 +1,7 @@
 import { animeSeasons, sections, tagKey, validDate } from "./entries.js";
+import { projectPriorities, projectProgress } from "./project-tracking.js";
+
+export { projectProgress } from "./project-tracking.js";
 
 const alphabetical = new Intl.Collator(undefined, { sensitivity: "base" });
 const hoursRanges = [
@@ -68,10 +71,6 @@ export function projectDueDate(entry) {
   return typeof entry.dueDate === "string" && validDate(entry.dueDate) ? entry.dueDate : null;
 }
 
-export function projectProgress(entry) {
-  return Number.isInteger(entry.progress) && entry.progress >= 0 && entry.progress <= 100 ? entry.progress : null;
-}
-
 function matchesRange(value, selected, ranges) {
   return value !== null && ranges.find((range) => range.value === selected)?.matches(value);
 }
@@ -95,6 +94,13 @@ function matchesDueDate(entry, selected, now) {
   return due < Date.UTC(year, month + 1, 1);
 }
 
+export function projectDueState(entry, now) {
+  if (!projectDueDate(entry)) return "none";
+  if (entry.status === "completed") return "";
+  if (matchesDueDate(entry, "overdue", now)) return "overdue";
+  return matchesDueDate(entry, "week", now) ? "week" : "";
+}
+
 function platformKey(entry) {
   return nonemptyText(entry.platform)?.toLowerCase() ?? null;
 }
@@ -109,7 +115,7 @@ function platforms(entries) {
     .sort((a, b) => alphabetical.compare(a.label, b.label));
 }
 
-function animeValues(entries, values) {
+function textChoices(entries, values) {
   const choices = new Map();
   for (const entry of entries) {
     for (const label of values(entry)) {
@@ -120,11 +126,29 @@ function animeValues(entries, values) {
     .sort((a, b) => alphabetical.compare(a.label, b.label));
 }
 
-function animeTextFilter(label, values) {
+function textFilter(label, values) {
   return {
-    label, multiple: true, choices: (entries) => animeValues(entries, values),
+    label, multiple: true, choices: (entries) => textChoices(entries, values),
     matches: (entry, selected) => values(entry).some((value) => nonemptyText(value) && selected.includes(tagKey(value))),
   };
+}
+
+const priorityChoices = Object.entries(projectPriorities).map(([value, label]) => ({ value, label }));
+const projectUpdateFilters = [
+  { value: "week", label: "Last 7 days" }, { value: "month", label: "Last 30 days" },
+  { value: "older", label: "Over 30 days ago" }, { value: "unknown", label: "Unknown" },
+];
+
+function projectUpdated(entry) {
+  const updated = Date.parse(entry.updatedAt);
+  return Number.isFinite(updated) ? updated : null;
+}
+
+function matchesProjectUpdate(entry, selected, now) {
+  const updated = projectUpdated(entry);
+  if (selected === "unknown" || updated === null) return updated === null && selected === "unknown";
+  const days = (now.getTime() - updated) / 86400000;
+  return selected === "older" ? days > 30 : days <= (selected === "week" ? 7 : 30);
 }
 
 export const listOptions = {
@@ -176,9 +200,9 @@ export const listOptions = {
         label: "Total episodes", choices: () => episodeRanges,
         matches: (entry, selected) => matchesRange(episodeTotal(entry), selected, episodeRanges),
       },
-      tags: animeTextFilter("Tags", (entry) => entry.tags ?? []),
-      genres: animeTextFilter("Genres", (entry) => entry.genres ?? []),
-      seasons: animeTextFilter("Season", (entry) => [entry.season]),
+      tags: textFilter("Tags", (entry) => entry.tags ?? []),
+      genres: textFilter("Genres", (entry) => entry.genres ?? []),
+      seasons: textFilter("Season", (entry) => [entry.season]),
       favorite: {
         label: "Favorites", choices: () => [{ value: "only", label: "Favorites only" }],
         matches: (entry) => entry.favorite === true,
@@ -192,6 +216,12 @@ export const listOptions = {
       progress: { label: "Progress %", direction: "desc", value: projectProgress },
       title: { label: "Title", direction: "asc", value: (entry) => nonemptyText(entry.title) },
       status: { label: "Status", direction: "asc", value: (entry) => statusLabel("projects", entry.status) },
+      priority: { label: "Priority", direction: "desc", value: (entry) => {
+        const index = priorityChoices.findIndex(({ value }) => entry.priority === value);
+        return index === -1 ? null : index;
+      } },
+      updated: { label: "Last updated", direction: "desc", value: projectUpdated },
+      tag: { label: "Tag", direction: "asc", value: (entry) => nonemptyText(entry.tags?.slice().sort(alphabetical.compare)[0]) },
     },
     filters: {
       due: { label: "Due date", choices: () => dueDateChoices, matches: matchesDueDate },
@@ -199,6 +229,9 @@ export const listOptions = {
         label: "Progress", choices: () => projectProgressRanges,
         matches: (entry, selected) => matchesRange(projectProgress(entry), selected, projectProgressRanges),
       },
+      priority: { label: "Priority", choices: () => priorityChoices, matches: (entry, selected) => entry.priority === selected },
+      updated: { label: "Last updated", choices: () => projectUpdateFilters, matches: matchesProjectUpdate },
+      tags: textFilter("Tags", (entry) => entry.tags ?? []),
     },
   },
 };
@@ -221,7 +254,12 @@ export function normalizeListOptions(category, entries, saved) {
     }
     return [name, values.has(selected) ? selected : ""];
   }));
-  return { sort, direction, status, filters };
+  const options = { sort, direction, status, filters };
+  if (category === "projects") {
+    options.view = saved?.view === "board" ? "board" : "list";
+    options.archived = saved?.archived === true;
+  }
+  return options;
 }
 
 export function sortAndFilterEntries(category, entries, options, now) {
@@ -230,7 +268,8 @@ export function sortAndFilterEntries(category, entries, options, now) {
   const active = Object.entries(config.filters).filter(([name]) => options.filters[name].length);
   const direction = options.direction === "desc" ? -1 : 1;
   return entries.map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => (options.status === "all" || entry.status === options.status)
+    .filter(({ entry }) => (category !== "projects" || Boolean(entry.archived) === Boolean(options.archived))
+      && (options.status === "all" || entry.status === options.status)
       && active.every(([name, definition]) => definition.matches(entry, options.filters[name], now)))
     .map(({ entry, index }) => ({ entry, key: value(entry, index) }))
     .sort((a, b) => {

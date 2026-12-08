@@ -2,7 +2,7 @@ import { logAnimeEpisodes, saveAnime } from "./anime-tracking.js";
 import { setupAnimeTools } from "./anime-tools.js";
 import { setupBackupDialog } from "./backup-dialog.js";
 import { demoEntries } from "./demo.js";
-import { animeSeasons, externalEntryId, normalizeTags, releaseWeekdays, sections, tagKey, validateEntry } from "./entries.js";
+import { animeSeasons, externalEntryId, normalizeTags, releaseWeekdays, saveProject, sections, tagKey, validateEntry } from "./entries.js";
 import { setupGamePicker } from "./game-picker.js";
 import { localDate, recordsGameActivity } from "./game-tracking.js";
 import { icon } from "./icons.js";
@@ -10,6 +10,9 @@ import { importBatchSize, importedGames } from "./import-data.js";
 import { setupIntegrations } from "./integrations.js";
 import { listOptions, normalizeListOptions } from "./list-options.js";
 import { applyMalImport, prepareMalImport } from "./mal-import.js";
+import { setupProjectBoard } from "./project-board.js";
+import { projectFields, readProjectFields, setupProjectEditor } from "./project-editor.js";
+import { projectAction, projectStatuses, sameProjectVersion } from "./project-tracking.js";
 import { applySteamSync, prepareSteamSync } from "./steam-sync.js";
 import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
 import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
@@ -166,8 +169,15 @@ async function persist(id, value) {
     const original = current.entries[index];
     const newId = externalEntryId(value?.external);
     if (!id && newId && current.entries.some((entry) => entry.id === newId)) throw new Error("This title is already in your library.");
-    const data = value?.category === "anime" ? saveAnime(original, value, new Date()) : value;
-    const stored = data && { ...original, ...data, id: id || newId || crypto.randomUUID() };
+    let data = value;
+    if (value?.category === "anime") data = saveAnime(original, value, new Date());
+    if (value?.category === "projects") {
+      if (original && !sameProjectVersion(original, value.expectedUpdatedAt)) {
+        throw new Error("This project changed. Reopen it to see the latest details.");
+      }
+      data = saveProject(original, value, new Date());
+    }
+    const stored = data && { ...(data.category === "projects" ? {} : original), ...data, id: id || newId || crypto.randomUUID() };
     if (stored && recordsGameActivity(original, stored)) stored.activityAt = new Date().toISOString();
     if (!value) deleted = { entry: original, index };
     return { ...current, entries: applyChange(current.entries, id, stored) };
@@ -357,9 +367,7 @@ function categoryFields(category, entry) {
     ${field("Genres (comma-separated)", "genres", entry?.genres?.join(", "))}
     <div class="form-grid">${flag("Favorite", "favorite")}${flag("Currently airing", "airing")}</div>`;
   }
-  return `<div class="form-grid">${status}${field("Due date", "dueDate", entry?.dueDate, 'type="date"')}</div>
-    ${field("Progress (%)", "progress", entry?.progress ?? 0, 'type="number" min="0" max="100" required')}
-    ${field("Next action", "nextAction", entry?.nextAction, 'maxlength="160" placeholder="What will you do next?"')}`;
+  return projectFields(entry, status, field, selectField);
 }
 
 function setFormError(message = "") {
@@ -418,6 +426,7 @@ function openEditor(category, entry, trigger) {
       <datalist id="tag-suggestions"></datalist>
     </div>`;
   renderEditorTags();
+  refreshProjectEditor();
   setFormError();
   editor.showModal();
   form.elements.title.focus();
@@ -440,8 +449,10 @@ function readForm() {
     rewatchCount: Number(values.rewatchCount), startDate: values.startDate, finishDate: values.finishDate,
     lastWatchedDate: values.lastWatchedDate, airing: values.airing === "on", releaseWeekday: values.releaseWeekday,
   };
-  return { ...input, dueDate: values.dueDate, progress: Number(values.progress), nextAction: values.nextAction };
+  return { ...input, ...readProjectFields(form, values, editing) };
 }
+
+const refreshProjectEditor = setupProjectEditor(form, () => busy);
 
 function notify(message, deleted) {
   clearTimeout(toastTimer);
@@ -527,6 +538,7 @@ form.addEventListener("change", (event) => {
   if (event.target.name === "category") {
     fields.querySelector("#category-fields").innerHTML = categoryFields(event.target.value);
     fields.querySelector("#notes-label").textContent = event.target.value === "projects" ? "Notes" : "Notes or short review";
+    refreshProjectEditor();
     setFormError();
   }
 });
@@ -539,7 +551,8 @@ form.addEventListener("submit", async (event) => {
     setFormError(error);
     return;
   }
-  await submitChange(entry);
+  await submitChange(editing && entry.category === "projects"
+    ? { ...entry, expectedUpdatedAt: editing.updatedAt ?? null } : entry);
 });
 
 editor.addEventListener("cancel", (event) => {
@@ -684,6 +697,63 @@ const openGamePicker = setupGamePicker({
   },
 });
 
+async function updateProject(entry, action) {
+  const duplicate = action.type === "duplicate";
+  let result;
+  try {
+    if (mode === "cloud") {
+      result = await api(`/projects/${encodeURIComponent(entry.id)}/action`, jsonPost(action));
+      entries = applyChange(entries, duplicate ? undefined : entry.id, result);
+    } else {
+      await updateBrowserWorkspace((current) => {
+        const latest = current.entries.find(({ id, category }) => id === entry.id && category === "projects");
+        if (!latest) throw new Error("This project was removed.");
+        result = { ...projectAction(latest, action, new Date()), id: duplicate ? crypto.randomUUID() : entry.id };
+        return { ...current, entries: applyChange(current.entries, duplicate ? undefined : entry.id, result) };
+      });
+    }
+  } catch (error) {
+    if (error.status === 409 || error.status === 404) entries = (await getWorkspace()).entries;
+    throw error;
+  }
+  return result;
+}
+
+async function projectEditorAction(type) {
+  if (editing?.category !== "projects") return;
+  setBusy(true);
+  setFormError();
+  try {
+    const result = await updateProject(editing, { type });
+    setBusy(false);
+    render();
+    returnFocus = main.querySelector(`.entry-name[data-id="${CSS.escape(result.id)}"]`)
+      || main.querySelector('.filter[aria-pressed="true"]') || main;
+    editor.close();
+    notify({ duplicate: "Project duplicated", archive: "Project archived", restore: "Project restored" }[type]);
+  } catch (error) {
+    setFormError(error.message);
+  } finally {
+    setBusy(false);
+  }
+}
+
+setupProjectBoard({
+  main, notify, isBusy: () => busy,
+  getProject: (id) => entries.find((entry) => entry.category === "projects" && entry.id === id),
+  async move(entry, status, blocker) {
+    if (busy) throw new Error("Wait for the current change to finish.");
+    busy = true;
+    try {
+      await updateProject(entry, { type: "move", from: entry.status, status, blocker });
+      notify(`Moved to ${projectStatuses[status]}`);
+    } finally {
+      busy = false;
+      render();
+    }
+  },
+});
+
 main.addEventListener("change", ({ target }) => {
   const config = listOptions[currentPage()];
   if (!config) return;
@@ -708,14 +778,20 @@ main.addEventListener("change", ({ target }) => {
 main.addEventListener("click", ({ target }) => {
   const button = target.closest("button");
   if (!button || !listOptions[currentPage()]) return;
-  if (button.hasAttribute("data-toggle-list-filters")) {
+  if (button.hasAttribute("data-project-view")) {
+    const view = button.dataset.projectView;
+    updateListOptions((current) => ({ ...current, view }), `[data-project-view="${view}"]`);
+  } else if (button.hasAttribute("data-project-archive")) {
+    updateListOptions((current) => ({ ...current, archived: true, status: "all" }), "[data-project-archive]");
+  } else if (button.hasAttribute("data-toggle-list-filters")) {
     const expanded = button.getAttribute("aria-expanded") === "true";
     button.setAttribute("aria-expanded", String(!expanded));
     document.getElementById(button.getAttribute("aria-controls")).hidden = expanded;
   } else if (button.hasAttribute("data-list-direction")) {
     updateListOptions((current) => ({ ...current, direction: current.direction === "asc" ? "desc" : "asc" }), "[data-list-direction]");
   } else if (button.hasAttribute("data-clear-list-filters")) {
-    updateListOptions(({ sort, direction }) => ({ sort, direction, status: "all", filters: {} }), '[data-filter="all"]');
+    updateListOptions((current) => ({ ...current, status: "all", filters: {} }), currentPage() === "projects"
+      ? '.filter[aria-pressed="true"]' : '[data-filter="all"]');
   } else if (button.hasAttribute("data-remove-list-filter")) {
     const { removeListFilter: key, listValue: value } = button.dataset;
     if (key === "status") {
@@ -739,7 +815,7 @@ document.addEventListener("click", async (event) => {
   const pill = event.target.closest("[data-filter]");
   if (pill) {
     const status = pill.dataset.filter;
-    updateListOptions((current) => ({ ...current, status }), `[data-filter="${status}"]`);
+    updateListOptions((current) => ({ ...current, status, ...(currentPage() === "projects" && { archived: false }) }), `[data-filter="${status}"]`);
   }
   const button = event.target.closest("[data-action]");
   if (!button || busy) return;
@@ -775,6 +851,11 @@ document.addEventListener("click", async (event) => {
       break;
     case "edit":
       if (record) openEditor(record.category, record, button);
+      break;
+    case "duplicate-project":
+    case "archive-project":
+    case "restore-project":
+      await projectEditorAction(button.dataset.action.split("-")[0]);
       break;
     case "close":
       editor.close();

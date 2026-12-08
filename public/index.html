@@ -147,6 +147,20 @@
         </div>
       </section>
     </dialog>
+    <dialog id="project-block-dialog" aria-labelledby="project-block-title">
+      <form id="project-block-form">
+        <div class="dialog-header">
+          <h2 id="project-block-title">Move project to Blocked</h2>
+          <button class="icon-button" type="button" id="project-block-close" aria-label="Close"><span data-icon="x"></span></button>
+        </div>
+        <div class="dialog-fields">
+          <p id="project-block-name"></p>
+          <label>What’s blocking this project?<textarea name="blocker" rows="3" maxlength="300" required autofocus></textarea></label>
+        </div>
+        <p id="project-block-error" class="form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button class="button primary" type="submit">Move to Blocked</button></div>
+      </form>
+    </dialog>
     <div id="toast" class="toast" hidden>
       <span id="toast-message" role="status"></span>
       <button class="button secondary" type="button" id="toast-undo" hidden>Undo</button>

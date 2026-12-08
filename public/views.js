@@ -4,8 +4,9 @@ import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl, validDate 
 import { isStaleGame, staleGameDays } from "./game-tracking.js";
 import {
   animeProgress, episodesWatched, episodeTotal, gameHours, listOptions,
-  normalizeListOptions, projectDueDate, projectProgress, sortAndFilterEntries,
+  normalizeListOptions, projectDueDate, projectDueState, projectProgress, sortAndFilterEntries,
 } from "./list-options.js";
+import { isStaleProject, projectLink, projectLinkTypes, projectPriorities, projectStatuses, staleProjectDays } from "./project-tracking.js";
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -158,27 +159,74 @@ function animeCard(entry, airingState, now) {
     </article>`;
 }
 
-function projectDate(entry) {
+function projectDate(entry, now) {
   const due = projectDueDate(entry);
-  if (due === null) return "";
-  return `<span>${icon("calendar")}<time datetime="${due}" title="${due}">${shortDate.format(new Date(`${due}T00:00:00Z`))}</time></span>`;
+  const state = projectDueState(entry, now);
+  if (!due) return '<span class="project-due due-none">No due date</span>';
+  const label = { overdue: "Overdue", week: "Due this week" }[state];
+  return `<span class="project-due${state ? ` due-${state}` : ""}">
+    ${icon("calendar")}${label ? escapeHtml(label) : ""}
+    <time datetime="${due}" title="${due}">${shortDate.format(new Date(`${due}T00:00:00Z`))}</time></span>`;
 }
 
-function projectRow(entry, compact = false) {
+function projectDetails(entry, now) {
+  const priority = Object.hasOwn(projectPriorities, entry.priority) ? entry.priority : "medium";
+  const links = Object.entries(projectLinkTypes).map(([key, label]) => {
+    const url = projectLink(entry.links?.[key]);
+    const type = { repo: "code", live: "external", design: "layers", docs: "file" }[key];
+    return url ? `<a href="${escapeHtml(url)}" class="icon-button" target="_blank" rel="noopener noreferrer"
+      aria-label="${label} for ${escapeHtml(entry.title)}" title="${label}">${icon(type)}</a>` : "";
+  }).join("");
+  return `
+    ${entry.nextAction ? `<p>${escapeHtml(entry.nextAction)}</p>` : ""}
+    ${entry.status === "blocked" && entry.blocker ? `<p class="project-blocker">${escapeHtml(entry.blocker)}</p>` : ""}
+    <div class="project-badges">
+      <span class="project-priority priority-${priority}">${projectPriorities[priority]} priority</span>
+      ${isStaleProject(entry, now) ? `<span class="game-stale">Inactive ${staleProjectDays}+ days</span>` : ""}
+    </div>
+    ${entryTags(entry)}
+    ${links ? `<div class="project-links">${links}</div>` : ""}`;
+}
+
+function projectRow(entry, compact = false, now = new Date()) {
   const percent = projectProgress(entry);
   return `
     <article class="project-row ${compact ? "project-compact" : ""}">
       <span class="project-icon">${icon("folder")}</span>
       <div class="project-text">
         ${openButton(entry, escapeHtml(entry.title), "entry-name")}
-        ${compact ? "" : `<p>${escapeHtml(entry.nextAction || "No next action")}</p>`}
-        ${compact ? "" : entryTags(entry)}
+        ${compact ? "" : projectDetails(entry, now)}
       </div>
       ${statusPill(entry)}
       <div class="project-progress">${percent === null ? "<span>Unknown</span>" : `${progress(percent)}<span>${percent}%</span>`}</div>
-      ${compact ? "" : `<div class="project-date">${projectDate(entry) || "<span>No due date</span>"}</div>`}
+      ${compact ? "" : `<div class="project-date">${projectDate(entry, now)}</div>`}
       ${openButton(entry, icon(compact ? "chevron" : "edit"), "icon-button row-edit", `Edit ${entry.title}`)}
     </article>`;
+}
+
+function projectBoard(entries, now) {
+  const statuses = ["planned", "in_progress", "blocked", "completed"];
+  return `<div class="project-board" aria-label="Projects Kanban board">${statuses.map((status) => {
+    const cards = entries.filter((entry) => entry.status === status);
+    return `<section class="project-column" data-project-column="${status}" aria-labelledby="project-column-${status}">
+      <h2 id="project-column-${status}">${projectStatuses[status]} <span>${cards.length}</span></h2>
+      ${cards.map((entry) => {
+        const percent = projectProgress(entry);
+        return `<article class="project-board-card project-text"${entry.archived ? "" : ' draggable="true"'} data-project-card="${escapeHtml(entry.id)}">
+          ${openButton(entry, escapeHtml(entry.title), "entry-name")}
+          ${projectDetails(entry, now)}
+          <div class="project-date">${projectDate(entry, now)}</div>
+          <div class="project-progress">${percent === null ? "<span>Unknown</span>" : `${progress(percent)}<span>${percent}%</span>`}</div>
+          ${entry.archived ? "" : `<form class="project-move-form" data-move-form="${escapeHtml(entry.id)}">
+            <label>Move to<select data-move-project="${escapeHtml(entry.id)}" aria-label="Move ${escapeHtml(entry.title)} to">
+            ${statuses.map((option) => `<option value="${option}"${option === entry.status ? " selected" : ""}>${projectStatuses[option]}</option>`).join("")}
+            </select></label>
+            <button class="button secondary" type="submit" aria-label="Move ${escapeHtml(entry.title)}" disabled>Move</button>
+          </form>`}
+        </article>`;
+      }).join("") || "<p>No projects</p>"}
+    </section>`;
+  }).join("")}</div>`;
 }
 
 function animeRow(entry) {
@@ -256,7 +304,7 @@ export function dashboard(entries) {
     </div>`;
 }
 
-function listToolbar(category, entries, options, resultCount, expanded) {
+function listToolbar(category, entries, options, resultCount, expanded, total = entries.length) {
   const config = listOptions[category];
   const panelId = `list-filters-${category}`;
   const chips = [];
@@ -293,7 +341,7 @@ function listToolbar(category, entries, options, resultCount, expanded) {
           <span aria-hidden="true">${ascending ? "↑" : "↓"}</span> ${ascending ? "Ascending" : "Descending"}
         </button>
         <button class="button secondary" type="button" data-toggle-list-filters aria-expanded="${expanded}" aria-controls="${panelId}">Filters${icon("chevrondown")}</button>
-        <p class="list-count" role="status">${resultCount} of ${entries.length} ${entries.length === 1 ? "entry" : "entries"}</p>
+        <p class="list-count" role="status">${resultCount} of ${total} ${total === 1 ? "entry" : "entries"}</p>
       </div>
       <div class="list-filter-panel" id="${panelId}"${expanded ? "" : " hidden"}>${fields.join("")}</div>
       ${chips.length ? `<div class="active-list-filters" role="group" aria-label="Active filters">
@@ -310,14 +358,16 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
   const entries = allEntries.filter((entry) => entry.category === category);
   const options = [["all", "All entries"], ...Object.entries(details.statuses)];
   const preferences = normalizeListOptions(category, entries, savedOptions);
-  const { status } = preferences;
+  const { status, view, archived } = preferences;
+  const count = category === "projects" ? entries.filter((entry) => Boolean(entry.archived) === archived).length : entries.length;
   const now = new Date();
   const visible = sortAndFilterEntries(category, entries, preferences, now);
-  let content = entries.length
+  let content = count
     ? emptyState("No entries match these filters", details.icon, '<button class="button secondary" type="button" data-clear-list-filters>Clear filters</button>')
-    : emptyCategory(category);
+    : archived ? emptyState("No archived projects", details.icon, "") : emptyCategory(category);
   if (visible.length) {
-    content = category === "projects" ? `<div class="project-list">${visible.map((entry) => projectRow(entry)).join("")}</div>`
+    content = category === "projects" ? (view === "board" ? projectBoard(visible, now)
+      : `<div class="project-list">${visible.map((entry) => projectRow(entry, false, now)).join("")}</div>`)
       : `<div class="media-grid">${visible.map((entry) => category === "anime" ? animeCard(entry, airingResults?.get(entry.id), now) : gameCard(entry)).join("")}</div>`;
   }
   const integration = {
@@ -329,14 +379,19 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
     games: '<button type="button" class="button secondary" data-action="pick-game">Pick my next game</button>',
     anime: '<button type="button" class="button secondary" data-action="pick-anime">Pick something to watch</button>',
   }[category] || "";
+  const projectViews = category === "projects" ? `<div class="project-view-toggle" role="group" aria-label="Project view">
+    ${[["list", "List"], ["board", "Kanban board"]].map(([id, label]) =>
+      `<button class="button secondary" type="button" aria-pressed="${view === id}" data-project-view="${id}">${label}</button>`).join("")}
+  </div>` : "";
   return `
     <div class="page-heading category-heading"><div><h1>${details.label}</h1><p>${pageCopy[category]}</p></div><div class="category-actions">
-      ${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
+      ${projectViews}${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
     </div></div>
     <div class="filters" aria-label="Filter by status">${options.map(([id, label]) =>
-      `<button class="filter${status === id ? " selected" : ""}" type="button" aria-pressed="${status === id}" data-filter="${id}">${label}</button>`
-    ).join("")}</div>
-    ${listToolbar(category, entries, preferences, visible.length, filtersExpanded)}
+      `<button class="filter${!archived && status === id ? " selected" : ""}" type="button" aria-pressed="${!archived && status === id}" data-filter="${id}">${label}</button>`
+    ).join("")}${category === "projects" ? `<button class="filter${archived ? " selected" : ""}" type="button"
+      aria-pressed="${archived}" data-project-archive>Archived</button>` : ""}</div>
+    ${listToolbar(category, entries, preferences, visible.length, filtersExpanded, count)}
     ${content}`;
 }
 

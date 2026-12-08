@@ -6,7 +6,7 @@ import { isStaleAnime, logAnimeEpisodes, plannedAnime, saveAnime } from "../publ
 import { animeTrackingDefaults } from "../public/entries.js";
 import { normalizeListOptions, sortAndFilterEntries } from "../public/list-options.js";
 import { applyMalImport, prepareMalImport } from "../public/mal-import.js";
-import { validateBackup } from "../public/workspace-data.js";
+import { schemaVersion, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
 
 const show = {
@@ -146,8 +146,8 @@ test("D1 migration and targeted episode and MAL writes preserve personal fields"
     const edited = await request("/api/entries/mal-5", { ...started, favorite: true, total: 2 }, "PATCH");
     assert.equal(edited.status, 200);
     const personal = await edited.json();
-    const { revision, schemaVersion } = await (await request("/api/entries")).json();
-    assert.equal(schemaVersion, 5);
+    const { revision, schemaVersion: version } = await (await request("/api/entries")).json();
+    assert.equal(version, schemaVersion);
     const sync = () => request("/api/anime/import", { records: [{ ...imported, watched: 2 }, { ...imported, id: "9" }], revision });
     const responses = await Promise.all([sync(), sync()]);
     assert.deepEqual(responses.map(({ status }) => status).sort(), [200, 409]);

@@ -14,6 +14,10 @@ const paths = {
   check: '<path d="m5 12 4 4L19 6"/>',
   edit: '<path d="m14.5 5.5 4 4M4 20l4.4-.8L20 7.6 16.4 4 4.8 15.6Z"/>',
   chevrondown: '<path d="m6 9 6 6 6-6"/>',
+  code: '<path d="m8 6-6 6 6 6m8-12 6 6-6 6m-2-15-4 18"/>',
+  external: '<path d="M13 5h6v6m0-6-8 8m5 0v6H5V8h6"/>',
+  layers: '<path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5"/>',
+  file: '<path d="M6 3h8l4 4v14H6V3Zm8 0v5h4M9 13h6m-6 4h6"/>',
 };
 
 export function icon(name) {

@@ -1,3 +1,8 @@
+import {
+  projectActivityLimit, projectBlocker, projectDefaults, projectLink, projectLinkTypes, projectPriorities,
+  projectStatuses, projectTaskLimit, recordProjectChange,
+} from "./project-tracking.js";
+
 export const sections = {
   games: {
     label: "Game Library", singular: "game", icon: "gamepad",
@@ -11,7 +16,7 @@ export const sections = {
   },
   projects: {
     label: "Projects", singular: "project", icon: "folder",
-    statuses: { in_progress: "In progress", planned: "Planned", blocked: "Blocked", completed: "Completed" },
+    statuses: projectStatuses,
     defaultStatus: "planned",
   },
 };
@@ -178,5 +183,57 @@ export function validateEntry(input) {
   if (dueDate !== "" && (typeof dueDate !== "string" || !validDate(dueDate))) return { error: "Enter a valid due date." };
   if (!Number.isInteger(progress) || progress < 0 || progress > 100) return { error: "Enter a whole percentage from 0 to 100." };
   if (nextAction.length > 160) return { error: "Keep the next action under 161 characters." };
-  return { entry: { ...entry, dueDate, progress: status === "completed" ? 100 : progress, nextAction } };
+  const { tasks, manualProgress, priority, links, blocker, archived, activity } = { ...projectDefaults, ...input };
+  if (typeof manualProgress !== "boolean" || typeof archived !== "boolean" || !Object.hasOwn(projectPriorities, priority)) {
+    return { error: "Choose a valid progress mode, priority, and archive state." };
+  }
+  if (archived && status !== "completed") return { error: "Only completed projects can be archived." };
+  if (typeof blocker !== "string" || blocker.trim().length > 300) return { error: "Keep the blocker note to 300 characters." };
+  if (!Array.isArray(tasks) || tasks.length > projectTaskLimit) return { error: `Use up to ${projectTaskLimit} subtasks.` };
+  const taskIds = new Set();
+  const checklist = [];
+  for (const task of tasks) {
+    const title = typeof task?.title === "string" ? task.title.trim() : "";
+    if (!title || title.length > 120 || typeof task.done !== "boolean"
+      || typeof task.id !== "string" || !/^[a-z0-9-]{1,64}$/.test(task.id) || taskIds.has(task.id)) {
+      return { error: "Each subtask needs a unique ID, a title of up to 120 characters, and a completion state." };
+    }
+    taskIds.add(task.id);
+    checklist.push({ id: task.id, title, done: task.done });
+  }
+  if (!links || typeof links !== "object" || Array.isArray(links)) return { error: "Enter valid project links." };
+  const urls = {};
+  for (const [key, value] of Object.entries(links)) {
+    const url = typeof value === "string" ? value.trim() : null;
+    if (!Object.hasOwn(projectLinkTypes, key) || url === null || (url && !projectLink(url))) {
+      return { error: "Use an HTTP or HTTPS URL for each project link." };
+    }
+    if (url) urls[key] = url;
+  }
+  if (!Array.isArray(activity) || activity.length > projectActivityLimit || activity.some((item) =>
+    !validTimestamp(item?.at) || typeof item.text !== "string" || !item.text.trim() || item.text.length > 150)) {
+    return { error: "This project has an invalid activity log." };
+  }
+  const dates = {};
+  for (const field of ["createdAt", "updatedAt", "completedAt"]) {
+    if (input[field] === undefined) continue;
+    if (!validTimestamp(input[field])) return { error: "This project has an invalid timestamp." };
+    dates[field] = input[field];
+  }
+  return { entry: {
+    ...entry, dueDate, progress: input.manualProgress === undefined && status === "completed" ? 100 : progress, nextAction,
+    tasks: checklist, manualProgress, priority, links: urls, blocker: blocker.trim(), archived,
+    activity: activity.map(({ at, text }) => ({ at, text })), ...dates,
+  } };
+}
+
+export function saveProject(previous, input, now) {
+  const { entry, error } = validateEntry({
+    ...previous, ...input, art: previous?.art ?? input.art, archived: previous?.archived ?? false,
+    activity: previous?.activity ?? [], createdAt: previous?.createdAt, updatedAt: previous?.updatedAt, completedAt: previous?.completedAt,
+  });
+  if (error) throw new Error(error);
+  const blockerError = projectBlocker(entry);
+  if (blockerError) throw new Error(blockerError);
+  return recordProjectChange(previous, entry, now);
 }

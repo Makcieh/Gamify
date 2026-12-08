@@ -32,6 +32,16 @@ Use **Pick something to watch** to draw from **Plan to watch**, with an optional
 
 For catalog shows marked **Currently airing**, select **Check episodes** to see whether Jikan lists the next episode as aired. Release weekdays are informational. Episode availability depends on the catalog and can lag behind a broadcast. Apply `0006_anime_tracking.sql` before deploying to an existing D1 workspace.
 
+## Track projects
+
+Add, edit, check off, reorder, and remove subtasks in the project editor. Progress comes from the checklist unless **Set progress manually** is selected. Existing projects keep their manual percentages until you turn off the override.
+
+Set a priority, due date, tags, and optional repository, live site, design, and documentation links. The editor shows recent activity and known project dates. Existing projects keep unknown historical dates. Once an in-progress project has recorded activity, it shows an inactivity badge after 14 days without a change.
+
+Switch between **List** and **Kanban board** from Projects. Drag a card to another column, or choose a destination under **Move to** and select **Move**. Moving to **Blocked** requires a reason. Your last view and sort are saved on this device.
+
+Use **Duplicate project** in the editor to copy its saved details and checklist into a new Planned project with unchecked tasks. Archive a completed project from its editor. The **Archived** tab lets you open and restore it. Apply `0007_project_tracking.sql` before deploying to an existing D1 workspace.
+
 ## Import games and anime
 
 ### Steam

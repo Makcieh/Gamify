@@ -4,19 +4,21 @@ import test from "node:test";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { demoEntries } from "../public/demo.js";
 import { animeTrackingDefaults, gameTrackingDefaults } from "../public/entries.js";
+import { projectDefaults } from "../public/project-tracking.js";
 import { migrateWorkspace, prepareBackupImport, schemaVersion, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
 
 const [game, , , anime, , project] = demoEntries;
 const migratedGame = { ...gameTrackingDefaults, ...game };
 const migratedAnime = { ...animeTrackingDefaults, ...anime };
+const migratedProject = { ...projectDefaults, ...project };
 const savedList = { id: "short-backlog", name: "Short backlog", filters: { status: "backlog" }, sort: "title" };
 
 test("legacy migration retains entries, artwork, progress and notes", () => {
   const legacy = [game, anime, project];
   const workspace = migrateWorkspace(legacy);
   assert.equal(workspace.schemaVersion, schemaVersion);
-  assert.deepEqual(workspace.entries, [migratedGame, migratedAnime, project].map((entry) => ({ ...entry, tags: [] })));
+  assert.deepEqual(workspace.entries, [migratedGame, migratedAnime, migratedProject].map((entry) => ({ ...entry, tags: [] })));
   assert.deepEqual(workspace.savedLists, []);
   assert.deepEqual(migrateWorkspace(workspace), workspace);
   assert.throws(() => migrateWorkspace({ ...workspace, schemaVersion: schemaVersion + 1 }), /unsupported/);

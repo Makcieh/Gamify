@@ -1,5 +1,5 @@
 import { saveAnime } from "../public/anime-tracking.js";
-import { externalEntryId, validDate, validateEntry } from "../public/entries.js";
+import { externalEntryId, saveProject, validDate, validateEntry } from "../public/entries.js";
 import { recordsGameActivity } from "../public/game-tracking.js";
 import { importBatchSize, importedGames } from "../public/import-data.js";
 import { editAnime, importMal, updateEpisodes } from "./anime.js";
@@ -7,6 +7,7 @@ import { animeEpisode, animeSearch, steamLibrary } from "./catalogs.js";
 import { startGame, updateGame } from "./games.js";
 import { json, readJson, RequestError } from "./http.js";
 import { malRoute } from "./mal.js";
+import { actOnProject, editProject } from "./projects.js";
 import { syncSteam } from "./steam-sync.js";
 import { importWorkspace, readWorkspace, restoreEntry } from "./workspace.js";
 
@@ -25,12 +26,19 @@ async function entriesRoute(request, env, id) {
   const creating = request.method === "POST" && !id;
   const updating = request.method === "PATCH" && id;
   if (!creating && !updating) throw new RequestError(405, "This method is unavailable.");
-  const input = await readJson(request);
+  const input = await readJson(request, 65000);
   let { entry, error } = validateEntry(input);
   if (error) throw new RequestError(400, error);
 
   if (creating) {
     if (entry.category === "anime") entry = saveAnime(null, input, new Date(), validDate(input.watchDate) ? input.watchDate : undefined);
+    if (entry.category === "projects") {
+      try {
+        entry = saveProject(null, input, new Date());
+      } catch (error) {
+        throw new RequestError(400, error.message);
+      }
+    }
     const entryId = externalEntryId(entry.external) || crypto.randomUUID();
     if (!entry.activityAt && recordsGameActivity(null, entry)) entry.activityAt = new Date().toISOString();
     const { meta } = await env.DB.prepare("INSERT INTO entries (id, data) VALUES (?, ?) ON CONFLICT(id) DO NOTHING")
@@ -41,11 +49,7 @@ async function entriesRoute(request, env, id) {
 
   if (entry.category === "games") return await updateGame(env.DB, id, input, entry);
   if (entry.category === "anime") return await editAnime(env.DB, id, input);
-  const row = await env.DB.prepare(
-    "UPDATE entries SET data = json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data",
-  ).bind(JSON.stringify(entry), id, entry.category).first();
-  if (!row) throw new RequestError(404, "Entry not found in this category.");
-  return json({ ...JSON.parse(row.data), id });
+  return await editProject(env.DB, id, input);
 }
 
 async function importRoute(request, env) {
@@ -78,6 +82,11 @@ export default {
     try {
       const entries = /^\/api\/entries(?:\/([a-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (entries) return await entriesRoute(request, env, entries[1]);
+      const project = /^\/api\/projects\/([a-z0-9-]{1,64})\/action$/.exec(url.pathname);
+      if (project && method === "POST") {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        return await actOnProject(request, env.DB, project[1]);
+      }
       const game = /^\/api\/games\/([a-z0-9-]{1,64})\/start$/.exec(url.pathname);
       if (game && method === "POST") {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
