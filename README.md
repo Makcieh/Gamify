@@ -25,22 +25,29 @@ Phase A provides the database foundation for private accounts. The cloud workspa
 
 The SQL test checks RLS and owner-only reads, inserts, updates, and deletes on `profiles`, `games`, `anime`, `projects`, `project_tasks`, `project_activity`, and `saved_lists`. It also checks owner reassignment, links to another account's projects, same-account Steam and MAL duplicates, server-managed timestamps, automatic private profiles, and the cascade when a test Auth user is deleted. [Supabase RLS guide](https://supabase.com/docs/guides/database/postgres/row-level-security)
 
-### Supabase Auth configuration
+### Enable sign-in
 
-The SQL setup runs with the database role from the SQL Editor. The following values and settings are for the account integration.
+Apply the workspace migration first. For local development, add the values below to `.dev.vars` and run `npm.cmd run dev` in Windows PowerShell or `npm run dev` elsewhere. In Cloudflare, set the public values as Worker variables and the optional deletion key as a Worker secret. Use a deployment with browser storage. A deployment with the original shared D1 binding keeps account sign-in disabled. Export your D1 workspace before switching storage deployments if you want to carry its data forward.
 
 | Variable | Where it comes from |
 | --- | --- |
 | `SUPABASE_URL` | Project URL in the Supabase **Connect** dialog |
-| `SUPABASE_PUBLISHABLE_KEY` | Publishable key in **Settings → API Keys** |
-| `SUPABASE_SECRET_KEY` | Server-only key for the account-deletion endpoint when enabled. Put it in Cloudflare Worker secrets. |
+| `SUPABASE_PUBLISHABLE_KEY` | Publishable key in **Settings → API Keys**. A legacy anon key also works. |
+| `SUPABASE_OAUTH_PROVIDERS` | Optional comma-separated list of configured providers, such as `google,github,discord` |
+| `SUPABASE_SECRET_KEY` | Optional server-only key that enables account deletion. A legacy service-role key also works. |
 
 Use [`.env.example`](.env.example) as a reference. Only the project URL and publishable key are intended for browser code. [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
 
 1. In **Authentication → Sign In / Providers**, enable **Email**, signups, and **Confirm email**. Leave Supabase anonymous sign-ins disabled for Gamify's browser-only guest mode. [Password authentication setup](https://supabase.com/docs/guides/auth/passwords)
-2. In **Authentication → URL Configuration**, set **Site URL** to the deployed Gamify origin. Add the deployed root URL and `http://127.0.0.1:4173/` as exact redirect URLs for hosted and local development. For the current Worker, the deployed root URL is `https://gamify.maxxfrio123.workers.dev/`. [Redirect URL setup](https://supabase.com/docs/guides/auth/redirect-urls)
-3. In **Authentication → Emails → SMTP Settings**, enable custom SMTP before opening signups to others. Enter the sender address, host, port, username, and password from your mail provider, then test confirmation and password reset once the account screen is available. [Custom SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp)
-4. For optional OAuth, register an app with each provider and use the Supabase callback URL shown in that provider's Supabase settings. Enter the client ID and secret under **Authentication → Sign In / Providers** and enable the providers you want. [Google](https://supabase.com/docs/guides/auth/social-login/auth-google) · [GitHub](https://supabase.com/docs/guides/auth/social-login/auth-github) · [Discord](https://supabase.com/docs/guides/auth/social-login/auth-discord)
+2. In **Authentication → URL Configuration**, set **Site URL** to the deployed Gamify origin. Add the deployed root URL and `http://127.0.0.1:4173/` as redirect URLs. For the current Worker, the deployed root is `https://gamify.maxxfrio123.workers.dev/`. Use the same hostname throughout a local flow. Gamify exchanges the PKCE code at the root and restores its hash route afterward. [Redirect URL setup](https://supabase.com/docs/guides/auth/redirect-urls) · [Supabase PKCE flow](https://supabase.com/docs/guides/auth/sessions/pkce-flow)
+3. In **Authentication → Emails → SMTP Settings**, enable custom SMTP before opening signups to others. Enter the sender address, host, port, username, and password from your mail provider. Test confirmation and password recovery by opening each default link in the browser that requested it. [Custom SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp)
+4. For optional OAuth, register an app with each provider and use the Supabase callback URL shown in that provider's Supabase settings. Enter its client ID and secret under **Authentication → Sign In / Providers** and enable it. Add its name to `SUPABASE_OAUTH_PROVIDERS` so it appears in Gamify. [Google](https://supabase.com/docs/guides/auth/social-login/auth-google) · [GitHub](https://supabase.com/docs/guides/auth/social-login/auth-github) · [Discord](https://supabase.com/docs/guides/auth/social-login/auth-discord)
+
+For email confirmation or recovery across devices, the app also supports token-hash links. In a Supabase email template's HTML link, append `?token_hash={{ .TokenHash }}&amp;type=email` to the Gamify root for signup confirmation or `?token_hash={{ .TokenHash }}&amp;type=recovery` for password reset. Use a root URL appropriate to that environment. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
+
+Open **Sign in or create an account** in the sidebar, or use the account icon on a narrow screen. Confirm the signup email, sign in, and open **Account settings** from the account menu. Try changing the display name, email, and password. The original workspace stays on this device for both guests and signed-in users during Phase B. The SDK handles session persistence and refresh. The local start script and Wrangler's custom build copy the SDK bundle from the lockfile-installed npm package. [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/)
+
+For a deletion test, use a disposable account. In **Account settings → Delete account**, type `DELETE` and confirm. The Worker verifies the Supabase session and deletes the authenticated account. Supabase foreign keys remove its owned rows. The workspace saved on the device remains available.
 
 ## Dashboard
 

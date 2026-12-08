@@ -1,3 +1,4 @@
+import { setupAccounts } from "./accounts.js";
 import { recordGameHours, steamMonthFormatter } from "./activity-history.js";
 import { logAnimeEpisodes, saveAnime } from "./anime-tracking.js";
 import { setupAnimeTools } from "./anime-tools.js";
@@ -70,7 +71,7 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
 
 function currentPage() {
   const page = location.hash.slice(1);
-  return Object.hasOwn(sections, page) ? page : "dashboard";
+  return Object.hasOwn(sections, page) || page === "account" || page === "settings" ? page : "dashboard";
 }
 
 function readListOptions() {
@@ -290,8 +291,9 @@ async function addAnime(item) {
 }
 
 function render() {
-  if (!mode) return;
   const page = currentPage();
+  const accountPage = page === "account" || page === "settings";
+  if (!mode && !accountPage) return;
   const query = search.value.trim();
   const toolbar = main.querySelector("[data-list-tools]");
   const filtersExpanded = toolbar?.dataset.listTools === page
@@ -300,7 +302,12 @@ function render() {
     if (!query && link.dataset.nav === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  headerAdd.disabled = busy;
+  headerAdd.disabled = busy || accountPage || !mode;
+  search.disabled = accountPage;
+  if (accountPage) {
+    main.innerHTML = accounts.view(page);
+    return;
+  }
   main.innerHTML = query ? searchPage(entries, query)
     : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults);
 }
@@ -317,7 +324,10 @@ async function initialize() {
     render();
   } catch (error) {
     storageLabel.textContent = "Storage unavailable";
-    main.innerHTML = `<div class="empty-state"><h1>Couldn’t open your workspace</h1><p>${escapeHtml(error.message)}</p><button class="button primary" data-action="retry" type="button">Try again</button></div>`;
+    const page = currentPage();
+    if (page !== "account" && page !== "settings") {
+      main.innerHTML = `<div class="empty-state"><h1>Couldn’t open your workspace</h1><p>${escapeHtml(error.message)}</p><button class="button primary" data-action="retry" type="button">Try again</button></div>`;
+    }
   } finally {
     main.setAttribute("aria-busy", "false");
   }
@@ -913,6 +923,7 @@ search.addEventListener("keydown", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")
     || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.repeat) return;
+  if (currentPage() === "account" || currentPage() === "settings") return;
   if (event.key === "/") {
     event.preventDefault();
     search.focus();
@@ -925,8 +936,10 @@ document.addEventListener("keydown", (event) => {
 
 window.addEventListener("hashchange", () => {
   search.value = "";
+  accounts.routeChanged();
   render();
   window.scrollTo(0, 0);
+  if (currentPage() === "account" || currentPage() === "settings") main.focus();
 });
 
 window.addEventListener("storage", (event) => {
@@ -940,7 +953,9 @@ window.addEventListener("storage", (event) => {
   }
 });
 
-initialize();
+const accounts = setupAccounts({ main, api, render, notify });
+void initialize();
+void accounts.initialize();
 const url = new URL(location.href);
 const malResult = url.searchParams.get("mal");
 if (malResult) {

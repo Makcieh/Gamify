@@ -4,11 +4,16 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:auth": "node scripts/build-auth.js",
+    "predev": "npm run build:auth",
     "dev": "node scripts/preview.js",
     "dev:cloud": "wrangler dev",
     "deploy": "wrangler deploy"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0"
   }
 }

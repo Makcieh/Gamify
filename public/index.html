@@ -25,8 +25,15 @@
           <a class="nav-link" href="#projects" data-nav="projects"><span data-icon="folder"></span><span>Projects</span></a>
         </nav>
         <div class="workspace-profile">
-          <span class="profile-icon" data-icon="user"></span>
-          <div><strong>Personal workspace</strong><small id="storage-label">Loading storage…</small></div>
+          <span class="profile-icon" id="workspace-avatar" data-icon="user"></span>
+          <div class="workspace-identity"><strong id="workspace-name">Personal workspace</strong><small id="storage-label">Loading storage…</small>
+            <a class="workspace-auth" id="workspace-auth" href="#account" hidden>Sign in or create an account</a>
+          </div>
+          <details id="account-menu" class="account-menu" hidden>
+            <summary class="icon-button" aria-label="Account menu"><span data-icon="chevrondown"></span></summary>
+            <div class="account-menu-content"><a href="#settings">Account settings</a>
+              <button type="button" data-account-action="signout">Sign out</button></div>
+          </details>
         </div>
       </aside>
       <div class="workspace">
@@ -38,6 +45,7 @@
             <kbd class="search-key" aria-hidden="true">/</kbd>
           </div>
           <button class="button primary header-add" type="button" data-action="add" aria-keyshortcuts="N"><span data-icon="plus"></span><span>Add entry</span></button>
+          <a class="icon-button mobile-account" id="mobile-account" href="#account" aria-label="Sign in" data-icon="user" hidden></a>
         </header>
         <main id="main" class="main" tabindex="-1" aria-busy="true">
           <p class="loading">Loading your workspace…</p>

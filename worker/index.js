@@ -1,4 +1,5 @@
 import { saveAnime } from "../public/anime-tracking.js";
+import { accountConfig, deleteAccount } from "./accounts.js";
 import { externalEntryId, saveProject, validDate, validateEntry } from "../public/entries.js";
 import { recordsGameActivity } from "../public/game-tracking.js";
 import { importBatchSize, importedGames } from "../public/import-data.js";
@@ -88,6 +89,8 @@ export default {
       return json({ error: "Open Gamify to make changes." }, 403);
     }
     try {
+      if (url.pathname === "/api/account/config" && method === "GET") return accountConfig(env);
+      if (url.pathname === "/api/account/delete" && method === "POST") return await deleteAccount(request, env);
       const entries = /^\/api\/entries(?:\/([a-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (entries) return await entriesRoute(request, env, entries[1]);
       const project = /^\/api\/projects\/([a-z0-9-]{1,64})\/action$/.exec(url.pathname);

@@ -1,5 +1,7 @@
 node_modules/
 .wrangler/
+/public/vendor/supabase.js
+/public/vendor/supabase-LICENSE.txt
 .dev.vars*
 .env*
 !.env.example

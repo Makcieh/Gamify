@@ -5,6 +5,10 @@
   "compatibility_flags": ["fetch_redirect_error"],
   "preview_urls": false,
   "keep_vars": true,
+  "build": {
+    "command": "npm run build:auth",
+    "watch_dir": "scripts"
+  },
   "assets": {
     "directory": "./public",
     "run_worker_first": ["/api/*"]
