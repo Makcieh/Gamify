@@ -16,6 +16,32 @@ Add shared tags from any entry editor. The tag field suggests tags from the whol
 
 Browser upgrades carry forward existing entries and save the versioned format on the next write. For existing D1 deployments, apply the migrations before deploying the upgraded Worker.
 
+## Supabase workspace schema
+
+Phase A provides the database foundation for private accounts. The cloud workspace schema starts at version 8. Browser storage and JSON backups use the existing version 7 format. The application keeps tags as arrays on entries so tags round-trip with backups. Project subtasks and activity are separate Postgres rows with an explicit position. The schema stores database sync timestamps separately from historical activity dates.
+
+1. Open a development Supabase project's **SQL Editor** and run the entire [workspace migration](supabase/migrations/20261208000100_workspace.sql). Supabase provides the `auth.users` table and the `anon` and `authenticated` roles used by the migration. [Supabase database migrations](https://supabase.com/docs/guides/local-development/overview)
+2. Run [the ownership and integrity tests](supabase/tests/workspace_rls.sql) in a new SQL Editor query. The script creates two synthetic accounts, exercises both authenticated and anonymous access, and rolls back its fixtures. Expect **Phase A ownership and integrity tests passed on all seven tables**.
+
+The SQL test checks RLS and owner-only reads, inserts, updates, and deletes on `profiles`, `games`, `anime`, `projects`, `project_tasks`, `project_activity`, and `saved_lists`. It also checks owner reassignment, links to another account's projects, same-account Steam and MAL duplicates, server-managed timestamps, automatic private profiles, and the cascade when a test Auth user is deleted. [Supabase RLS guide](https://supabase.com/docs/guides/database/postgres/row-level-security)
+
+### Supabase Auth configuration
+
+The SQL setup runs with the database role from the SQL Editor. The following values and settings are for the account integration.
+
+| Variable | Where it comes from |
+| --- | --- |
+| `SUPABASE_URL` | Project URL in the Supabase **Connect** dialog |
+| `SUPABASE_PUBLISHABLE_KEY` | Publishable key in **Settings → API Keys** |
+| `SUPABASE_SECRET_KEY` | Server-only key for the account-deletion endpoint when enabled. Put it in Cloudflare Worker secrets. |
+
+Use [`.env.example`](.env.example) as a reference. Only the project URL and publishable key are intended for browser code. [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
+
+1. In **Authentication → Sign In / Providers**, enable **Email**, signups, and **Confirm email**. Leave Supabase anonymous sign-ins disabled for Gamify's browser-only guest mode. [Password authentication setup](https://supabase.com/docs/guides/auth/passwords)
+2. In **Authentication → URL Configuration**, set **Site URL** to the deployed Gamify origin. Add the deployed root URL and `http://127.0.0.1:4173/` as exact redirect URLs for hosted and local development. For the current Worker, the deployed root URL is `https://gamify.maxxfrio123.workers.dev/`. [Redirect URL setup](https://supabase.com/docs/guides/auth/redirect-urls)
+3. In **Authentication → Emails → SMTP Settings**, enable custom SMTP before opening signups to others. Enter the sender address, host, port, username, and password from your mail provider, then test confirmation and password reset once the account screen is available. [Custom SMTP setup](https://supabase.com/docs/guides/auth/auth-smtp)
+4. For optional OAuth, register an app with each provider and use the Supabase callback URL shown in that provider's Supabase settings. Enter the client ID and secret under **Authentication → Sign In / Providers** and enable the providers you want. [Google](https://supabase.com/docs/guides/auth/social-login/auth-google) · [GitHub](https://supabase.com/docs/guides/auth/social-login/auth-github) · [Discord](https://supabase.com/docs/guides/auth/social-login/auth-discord)
+
 ## Dashboard
 
 **Currently active** shows Playing games, Watching anime, and In progress projects. **Needs attention** shows overdue or blocked projects and games or anime with a recorded inactivity warning. Select an entry to open its editor.
