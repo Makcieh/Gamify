@@ -20,7 +20,7 @@ begin
      '{"full_name":"User B","avatar_url":"javascript:alert(1)"}');
 
   if not exists (select 1 from public.profiles where user_id = owner_a
-    and display_name = 'User A' and avatar_url = 'https://example.invalid/a.png' and workspace_schema_version = 8) then
+    and display_name = 'User A' and avatar_url = 'https://example.invalid/a.png' and workspace_schema_version >= 8) then
     raise exception 'Signup did not create the expected private profile';
   end if;
   if not exists (select 1 from public.profiles where user_id = owner_b

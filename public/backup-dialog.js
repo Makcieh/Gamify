@@ -1,7 +1,17 @@
 import { sections } from "./entries.js";
 import { backupMaxSize, prepareBackupImport, validateBackup } from "./workspace-data.js";
 
-export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
+export function downloadWorkspaceJson(data, prefix = "gamify-backup") {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${prefix}-${new Date().toISOString().slice(0, 10)}.json`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function setupBackupDialog({ getWorkspace, importBackup, notify, planBackup = prepareBackupImport }) {
   const dialog = document.querySelector("#backup-dialog");
   const file = dialog.querySelector("#backup-file");
   const preview = dialog.querySelector("#backup-preview");
@@ -27,7 +37,7 @@ export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
     const counts = Object.keys(sections).map((category) => backup.entries.filter((entry) => entry.category === category).length);
     const fileSummary = `Backup contains ${counts[0]} games, ${counts[1]} anime, ${counts[2]} projects, and ${backup.savedLists.length} saved lists.`;
     const replacing = strategy.value === "replace";
-    const next = prepareBackupImport(current, backup, strategy.value);
+    const next = planBackup(current, backup, strategy.value);
     const added = next.entries.length - current.entries.length;
     const outcome = replacing
       ? `Replace all ${current.entries.length} current entries and ${current.savedLists.length} saved lists with this backup.`
@@ -68,6 +78,7 @@ export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
       if (!selected) return;
       if (selected.size > backupMaxSize) throw new Error("Choose a JSON backup smaller than 10 MB.");
       const content = await selected.text();
+      if (!dialog.open) return;
       let parsed;
       try {
         parsed = JSON.parse(content.replace(/^\uFEFF/, ""));
@@ -76,7 +87,7 @@ export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
       }
       backup = validateBackup(parsed);
       current = await getWorkspace();
-      showPreview();
+      if (dialog.open) showPreview();
     });
   });
 
@@ -85,13 +96,7 @@ export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
   dialog.querySelector("#backup-export").addEventListener("click", () => {
     void perform(async () => {
       const { schemaVersion, entries, savedLists } = await getWorkspace();
-      const data = new Blob([JSON.stringify({ schemaVersion, entries, savedLists }, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(data);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `gamify-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (dialog.open) downloadWorkspaceJson({ schemaVersion, entries, savedLists });
     });
   });
 
@@ -100,7 +105,13 @@ export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
     void perform(async () => {
       const replacing = strategy.value === "replace";
       try {
-        await importBackup(backup, strategy.value, current);
+        const result = await importBackup(backup, strategy.value, current);
+        if (!dialog.open) return;
+        if (result?.pendingSync) {
+          dialog.close();
+          notify("Backup changes queued for sync.");
+          return;
+        }
       } catch (error) {
         if (error.status === 409) {
           current = undefined;
@@ -122,6 +133,7 @@ export function setupBackupDialog({ getWorkspace, importBackup, notify }) {
   });
 
   return (source) => {
+    if (pending) return;
     trigger = source;
     file.value = "";
     backup = undefined;

@@ -3,7 +3,9 @@ import { recordGameHours, steamMonthFormatter } from "./activity-history.js";
 import { logAnimeEpisodes, saveAnime } from "./anime-tracking.js";
 import { setupAnimeTools } from "./anime-tools.js";
 import { setupBackupDialog } from "./backup-dialog.js";
-import { demoEntries } from "./demo.js";
+import { createCloudWorkspace } from "./cloud-repository.js";
+import { setupCloudSyncUi } from "./cloud-sync-ui.js";
+import { sameValue } from "./cloud-workspace.js";
 import { animeSeasons, externalEntryId, normalizeTags, releaseWeekdays, saveProject, sections, tagKey, validateEntry } from "./entries.js";
 import { setupGamePicker } from "./game-picker.js";
 import { localDate, recordsGameActivity } from "./game-tracking.js";
@@ -18,8 +20,8 @@ import { projectAction, projectStatuses, sameProjectVersion } from "./project-tr
 import { applySteamSync, prepareSteamSync } from "./steam-sync.js";
 import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
 import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
+import { createBrowserWorkspace } from "./workspace-repository.js";
 
-const storageKey = "gamify.entries.v1";
 const listOptionsKey = "gamify.list-options.v1";
 const main = document.querySelector("#main");
 const search = document.querySelector("#search");
@@ -36,7 +38,13 @@ const headerAdd = document.querySelector(".header-add");
 const airingResults = new Map();
 let entries = [];
 let mode;
-const savedListOptions = readListOptions();
+const deviceWorkspace = createBrowserWorkspace();
+let cloudWorkspace;
+let cloudReady = false;
+let syncStatus;
+let scope = 0;
+let preferenceKey = listOptionsKey;
+let savedListOptions = readListOptions();
 let editing = null;
 let editingTags = [];
 let busy = false;
@@ -76,7 +84,7 @@ function currentPage() {
 
 function readListOptions() {
   try {
-    const saved = JSON.parse(localStorage.getItem(listOptionsKey));
+    const saved = JSON.parse(localStorage.getItem(preferenceKey));
     if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
   } catch {
     // Keep the default view when settings are unavailable.
@@ -90,7 +98,7 @@ function updateListOptions(change, focusSelector) {
   const current = normalizeListOptions(page, categoryEntries, savedListOptions[page]);
   savedListOptions[page] = change(current);
   try {
-    localStorage.setItem(listOptionsKey, JSON.stringify(savedListOptions));
+    localStorage.setItem(preferenceKey, JSON.stringify(savedListOptions));
   } catch {
     // Keep the selected options for this visit.
   }
@@ -98,36 +106,35 @@ function updateListOptions(change, focusSelector) {
   main.querySelector(focusSelector)?.focus();
 }
 
-function browserWorkspace() {
-  const saved = localStorage.getItem(storageKey);
-  if (saved === null) return migrateWorkspace(structuredClone(demoEntries));
-  let parsed;
-  try {
-    parsed = JSON.parse(saved);
-  } catch {
-    throw new Error("The saved workspace contains invalid JSON.");
-  }
-  return migrateWorkspace(parsed);
-}
-
-function updateBrowserWorkspace(change) {
-  const write = () => {
-    const current = browserWorkspace();
-    const next = { ...change(current), revision: current.revision + 1 };
-    localStorage.setItem(storageKey, JSON.stringify(next));
-    entries = next.entries;
-  };
-  return navigator.locks ? navigator.locks.request(storageKey, write) : write();
+async function updateWorkspace(change, options) {
+  const generation = scope;
+  const next = await (cloudWorkspace || deviceWorkspace).transact(change, options);
+  if (generation !== scope) throw new Error("The active workspace changed.");
+  if (next) entries = next.entries;
+  return next;
 }
 
 async function api(path, options) {
-  const response = await fetch(`/api${path}`, options);
+  const generation = scope;
+  const authenticated = path !== "/account/config";
+  const headers = new Headers(options?.headers);
+  if (authenticated) {
+    const token = await accounts.accessToken();
+    if (generation !== scope) throw new Error("The active workspace changed.");
+    if (!token) throw new Error("Sign in to Gamify to use this feature.");
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const response = await fetch(`/api${path}`, { ...options, headers, redirect: authenticated ? "manual" : "follow" });
+  if (authenticated && generation !== scope) throw new Error("The active workspace changed.");
   if (response.status === 204) return;
-  if (response.redirected) throw new Error("Your session may have expired. Reload Gamify to sign in again.");
+  if (response.redirected || response.type === "opaqueredirect") {
+    throw new Error("Your session may have expired. Reload Gamify to sign in again.");
+  }
   if (!response.headers.get("Content-Type")?.includes("application/json")) {
     throw new Error("Could not connect to Gamify. Reload the page and try again.");
   }
   const data = await response.json();
+  if (authenticated && generation !== scope) throw new Error("The active workspace changed.");
   if (!response.ok) {
     const error = new Error(data.error || "The request could not be completed.");
     error.status = response.status;
@@ -168,7 +175,7 @@ async function persist(id, value) {
   }
 
   let deleted;
-  await updateBrowserWorkspace((current) => {
+  await updateWorkspace((current) => {
     const index = current.entries.findIndex((entry) => entry.id === id);
     if (id && index === -1) throw new Error("This entry was removed in another tab.");
     const original = current.entries[index];
@@ -204,7 +211,7 @@ async function restoreDeleted(deleted) {
     const restored = await api("/workspace/restore", jsonPost(deleted));
     entries.splice(Math.max(0, deleted.index), 0, restored);
   } else {
-    await updateBrowserWorkspace((current) => {
+    await updateWorkspace((current) => {
       if (current.entries.some(({ id }) => id === deleted.entry.id)) throw new Error("This entry is already in your workspace.");
       const restored = [...current.entries];
       restored.splice(deleted.index, 0, deleted.entry);
@@ -227,7 +234,7 @@ async function importGames(records) {
       render();
     }
   } else {
-    await updateBrowserWorkspace((workspace) => {
+    await updateWorkspace((workspace) => {
       const current = new Map(workspace.entries.map((entry) => [entry.id, entry]));
       const added = [];
       for (const { entry, id, refreshHours } of games) {
@@ -246,15 +253,19 @@ async function importGames(records) {
 }
 
 async function getWorkspace() {
-  return mode === "cloud" ? migrateWorkspace(await request()) : browserWorkspace();
+  if (mode === "cloud") return migrateWorkspace(await request());
+  const workspace = (cloudWorkspace || deviceWorkspace).read();
+  if (!workspace) throw new Error("Connect to Supabase to load this account’s workspace first.");
+  return workspace;
 }
 
 async function confirmSteamSync(games, preview) {
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  let result;
   if (mode === "cloud") {
     entries = (await api("/steam/sync", jsonPost({ games, revision: preview.revision, timeZone }))).entries;
   } else {
-    await updateBrowserWorkspace((current) => {
+    result = await updateWorkspace((current) => {
       if (JSON.stringify(current) !== JSON.stringify(preview)) {
         const error = new Error("The library changed. Review the updated Steam preview.");
         error.status = 409;
@@ -262,25 +273,28 @@ async function confirmSteamSync(games, preview) {
       }
       const plan = prepareSteamSync(games, current.entries, steamMonthFormatter(timeZone));
       return { ...current, entries: applySteamSync(current.entries, plan) };
-    });
+    }, { wait: true });
   }
   render();
+  return result;
 }
 
 async function confirmMalImport(records, preview) {
+  let result;
   if (mode === "cloud") {
     entries = (await api("/anime/import", jsonPost({ records, revision: preview.revision }))).entries;
   } else {
-    await updateBrowserWorkspace((current) => {
+    result = await updateWorkspace((current) => {
       if (JSON.stringify(current) !== JSON.stringify(preview)) {
         const error = new Error("The watchlist changed. Review the updated MyAnimeList preview.");
         error.status = 409;
         throw error;
       }
       return { ...current, entries: applyMalImport(current.entries, prepareMalImport(records, current.entries)) };
-    });
+    }, { wait: true });
   }
   render();
+  return result;
 }
 
 async function addAnime(item) {
@@ -308,46 +322,86 @@ function render() {
     main.innerHTML = accounts.view(page);
     return;
   }
+  if (cloudWorkspace && !cloudReady) {
+    headerAdd.disabled = true;
+    search.disabled = true;
+    main.innerHTML = syncStatus?.error || syncStatus?.label === "Offline" ? `<div class="empty-state">
+      <h1>Account workspace unavailable</h1><p>${escapeHtml(syncStatus.error || "Connect to load this account’s workspace.")}</p>
+      <button class="button primary" type="button" data-action="retry">Try again</button></div>`
+      : '<p class="loading" role="status">Loading your account workspace…</p>';
+    return;
+  }
   main.innerHTML = query ? searchPage(entries, query)
     : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults);
 }
 
+let activeAccount;
+
 async function initialize() {
+  if (cloudWorkspace) {
+    await cloudWorkspace.sync(true);
+    return;
+  }
+  const generation = scope;
   main.setAttribute("aria-busy", "true");
   headerAdd.disabled = true;
   try {
-    const data = await request();
-    const saved = data.mode === "cloud" ? data.entries : browserWorkspace().entries;
-    entries = saved;
-    mode = data.mode;
-    storageLabel.textContent = mode === "cloud" ? "Synced with Cloudflare" : "Saved on this device";
+    if (activeAccount) {
+      if (activeAccount.legacyWorkspace) {
+        let data;
+        try {
+          data = await request();
+        } catch (error) {
+          if (error.status !== 403) throw error;
+        }
+        if (generation !== scope) return;
+        if (data?.mode === "cloud") {
+          entries = data.entries;
+          mode = "cloud";
+          preferenceKey = `${listOptionsKey}:d1:${activeAccount.userId}`;
+          savedListOptions = readListOptions();
+          storageLabel.textContent = "Synced with Cloudflare";
+          render();
+          return;
+        }
+      }
+      openCloudWorkspace(activeAccount);
+      return;
+    }
+    entries = deviceWorkspace.read().entries;
+    mode = "browser";
+    storageLabel.textContent = "Saved on this device";
     render();
   } catch (error) {
+    if (generation !== scope) return;
     storageLabel.textContent = "Storage unavailable";
     const page = currentPage();
     if (page !== "account" && page !== "settings") {
       main.innerHTML = `<div class="empty-state"><h1>Couldn’t open your workspace</h1><p>${escapeHtml(error.message)}</p><button class="button primary" data-action="retry" type="button">Try again</button></div>`;
     }
   } finally {
-    main.setAttribute("aria-busy", "false");
+    if (generation === scope) main.setAttribute("aria-busy", "false");
   }
 }
 
 const openBackup = setupBackupDialog({
   notify,
   getWorkspace,
+  planBackup: (current, backup, strategy) => prepareBackupImport(current, backup, strategy, Boolean(cloudWorkspace)),
   async importBackup(backup, strategy, preview) {
     if (mode === "cloud") {
       entries = (await api("/workspace/import", jsonPost({ backup, mode: strategy, revision: preview.revision }))).entries;
     } else {
-      await updateBrowserWorkspace((current) => {
+      const result = await updateWorkspace((current) => {
         if (JSON.stringify(current) !== JSON.stringify(preview)) {
           const error = new Error("The workspace changed. Review the backup again.");
           error.status = 409;
           throw error;
         }
-        return prepareBackupImport(current, backup, strategy);
-      });
+        return prepareBackupImport(current, backup, strategy, Boolean(cloudWorkspace));
+      }, { kind: strategy, wait: true });
+      render();
+      return result;
     }
     render();
   },
@@ -494,16 +548,18 @@ function notify(message, deleted) {
 undoButton.addEventListener("click", async () => {
   if (busy || !deletedEntry) return;
   const deleted = deletedEntry;
+  const generation = scope;
   busy = true;
   undoButton.disabled = true;
   try {
     await restoreDeleted(deleted);
+    if (generation !== scope) return;
     busy = false;
     render();
     notify("Entry restored");
     (main.querySelector(`.entry-name[data-id="${CSS.escape(deleted.entry.id)}"]`) || main).focus();
   } catch (error) {
-    notify(error.message, deleted);
+    if (generation === scope) notify(error.message, deleted);
   } finally {
     busy = false;
     undoButton.disabled = false;
@@ -517,17 +573,19 @@ function setBusy(value) {
 }
 
 async function submitChange(value) {
+  const generation = scope;
   let saved = false;
   setBusy(true);
   setFormError();
   try {
     const deleted = await persist(editing?.id, value);
+    if (generation !== scope) return;
     saved = true;
     notify(value ? (editing ? "Entry updated" : "Entry added") : "Entry deleted", deleted);
   } catch (error) {
-    setFormError(error.message);
+    if (generation === scope) setFormError(error.message);
   } finally {
-    setBusy(false);
+    if (generation === scope) setBusy(false);
   }
   if (saved) {
     const previousFocus = returnFocus;
@@ -601,7 +659,7 @@ async function saveEpisodes(entry, change) {
       updated = await api(`/anime/${encodeURIComponent(entry.id)}/progress`, jsonPost({ ...change, today }));
       entries = applyChange(entries, entry.id, updated);
     } else {
-      await updateBrowserWorkspace((current) => {
+      await updateWorkspace((current) => {
         const latest = current.entries.find(({ id }) => id === entry.id);
         if (latest?.category !== "anime") throw new Error("This show was removed from your watchlist.");
         updated = logAnimeEpisodes(latest, change, now, today);
@@ -678,6 +736,7 @@ async function sendToMyAnimeList() {
 
 const integrations = setupIntegrations({
   api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport,
+  getScope: () => scope,
   hasAnime: (id) => entries.some((entry) => entry.id === id),
   openManual: (trigger) => openEditor("anime", null, trigger),
 });
@@ -702,7 +761,7 @@ const openGamePicker = setupGamePicker({
         const saved = await api(`/games/${encodeURIComponent(game.id)}/start`, jsonPost({ startDate }));
         entries = applyChange(entries, game.id, saved);
       } else {
-        await updateBrowserWorkspace((current) => {
+        await updateWorkspace((current) => {
           const latest = current.entries.find((entry) => entry.id === game.id);
           if (latest?.category !== "games" || latest.status !== "backlog") {
             const error = new Error("This game is no longer in your backlog. Pick another game.");
@@ -733,7 +792,7 @@ async function updateProject(entry, action) {
       result = await api(`/projects/${encodeURIComponent(entry.id)}/action`, jsonPost(action));
       entries = applyChange(entries, duplicate ? undefined : entry.id, result);
     } else {
-      await updateBrowserWorkspace((current) => {
+      await updateWorkspace((current) => {
         const latest = current.entries.find(({ id, category }) => id === entry.id && category === "projects");
         if (!latest) throw new Error("This project was removed.");
         result = { ...projectAction(latest, action, new Date()), id: duplicate ? crypto.randomUUID() : entry.id };
@@ -938,14 +997,19 @@ window.addEventListener("hashchange", () => {
   search.value = "";
   accounts.routeChanged();
   render();
+  if (cloudWorkspace && syncStatus) cloudUi.update(cloudWorkspace, cloudWorkspace.read(), syncStatus);
   window.scrollTo(0, 0);
   if (currentPage() === "account" || currentPage() === "settings") main.focus();
 });
 
 window.addEventListener("storage", (event) => {
-  if (mode === "browser" && (event.key === storageKey || event.key === null)) {
+  if (cloudWorkspace && (event.key === cloudWorkspace.key || event.key === null)) {
+    cloudWorkspace.updateFromStorage();
+    if (syncStatus?.pending) void cloudWorkspace.sync();
+  }
+  if (mode === "browser" && (event.key === deviceWorkspace.key || event.key === null)) {
     try {
-      entries = browserWorkspace().entries;
+      entries = deviceWorkspace.read().entries;
       render();
     } catch (error) {
       notify(error.message);
@@ -953,9 +1017,76 @@ window.addEventListener("storage", (event) => {
   }
 });
 
-const accounts = setupAccounts({ main, api, render, notify });
-void initialize();
-void accounts.initialize();
+const cloudUi = setupCloudSyncUi({ readLocal: () => deviceWorkspace.read(false), notify });
+
+function changeWorkspace(account) {
+  scope++;
+  activeAccount = account;
+  cloudWorkspace?.stop();
+  cloudWorkspace = undefined;
+  cloudReady = false;
+  syncStatus = undefined;
+  entries = [];
+  search.value = "";
+  airingResults.clear();
+  busy = false;
+  editing = null;
+  returnFocus = undefined;
+  deletedEntry = undefined;
+  toast.hidden = true;
+  clearTimeout(toastTimer);
+  undoButton.hidden = true;
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  fields.replaceChildren();
+  document.querySelector("#integration-content").replaceChildren();
+  cloudUi.update(null);
+  mode = undefined;
+  if (!account) {
+    preferenceKey = listOptionsKey;
+    savedListOptions = readListOptions();
+  }
+  if (currentPage() !== "account" && currentPage() !== "settings") {
+    main.innerHTML = '<p class="loading" role="status">Loading your workspace…</p>';
+  }
+  void initialize();
+}
+
+function openCloudWorkspace(account) {
+  const repo = createCloudWorkspace({
+    client: account.client, account: account.userId, project: account.project,
+    onChange(workspace, status) {
+      if (cloudWorkspace !== repo) return;
+      const changed = cloudReady !== Boolean(workspace) || !sameValue(entries, workspace?.entries ?? [])
+        || (!workspace && syncStatus?.label !== status.label);
+      entries = workspace?.entries ?? [];
+      cloudReady = Boolean(workspace);
+      syncStatus = status;
+      storageLabel.textContent = "Supabase workspace";
+      if (changed && currentPage() !== "account" && currentPage() !== "settings") render();
+      cloudUi.update(repo, workspace, status);
+    },
+    onIssue: (text) => { if (cloudWorkspace === repo) notify(text); },
+  });
+  cloudWorkspace = repo;
+  preferenceKey = repo.key + ":list-options";
+  savedListOptions = readListOptions();
+  mode = "supabase";
+  storageLabel.textContent = "Loading account workspace…";
+  if (currentPage() !== "account" && currentPage() !== "settings") render();
+  repo.begin();
+}
+
+window.addEventListener("online", () => { void cloudWorkspace?.sync(true); });
+window.addEventListener("offline", () => cloudWorkspace?.updateFromStorage());
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") void cloudWorkspace?.sync(true);
+});
+setInterval(() => {
+  if (document.visibilityState === "visible") void cloudWorkspace?.sync(true);
+}, 30000);
+
+const accounts = setupAccounts({ main, api, render, notify, onWorkspaceSession: changeWorkspace });
+void accounts.initialize().finally(() => { if (!scope) void initialize(); });
 const url = new URL(location.href);
 const malResult = url.searchParams.get("mal");
 if (malResult) {

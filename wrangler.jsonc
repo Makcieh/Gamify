@@ -5,6 +5,10 @@
   "compatibility_flags": ["fetch_redirect_error"],
   "preview_urls": false,
   "keep_vars": true,
+  "ratelimits": [
+    { "name": "STEAM_LIMIT", "namespace_id": "1001", "simple": { "limit": 6, "period": 60 } },
+    { "name": "JIKAN_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
+  ],
   "build": {
     "command": "npm run build:auth",
     "watch_dir": "scripts"

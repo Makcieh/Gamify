@@ -17,9 +17,6 @@ function keyRole(key) {
 function accountSettings(env) {
   const publishableKey = env.SUPABASE_PUBLISHABLE_KEY?.trim() || "";
   if (!env.SUPABASE_URL || !publishableKey) return { enabled: false };
-  if (env.DB) {
-    return { enabled: false, message: "Sign-in is unavailable on this deployment because it uses the original shared D1 workspace." };
-  }
   let url;
   try {
     url = new URL(env.SUPABASE_URL);
@@ -38,7 +35,12 @@ function accountSettings(env) {
   return {
     enabled: true, url: url.origin, publishableKey, providers: providers.filter((name) => selected.includes(name)),
     canDelete: configuredSecret,
+    ...(env.DB && uuid.test(env.GAMIFY_LEGACY_OWNER_ID || "") && { legacyWorkspace: true }),
   };
+}
+
+export function isLegacyOwner(env, userId) {
+  return env.GAMIFY_LEGACY_OWNER_ID?.toLowerCase() === userId.toLowerCase();
 }
 
 export function accountConfig(env) {
@@ -53,31 +55,39 @@ async function callAuth(endpoint, options) {
   }
 }
 
-export async function deleteAccount(request, env) {
-  const settings = accountSettings(env);
-  if (!settings.enabled || !settings.canDelete) throw new RequestError(503, "Account deletion is unavailable on this deployment.");
+export async function requireSession(request, env, callbackToken) {
   const authorization = request.headers.get("Authorization") ?? "";
-  const token = /^Bearer ([\w.-]+)$/i.exec(authorization)?.[1];
+  const token = authorization ? /^Bearer ([\w.-]+)$/i.exec(authorization)?.[1] : callbackToken;
   if (!token || token.length > 8192 || !jwt.test(token)) {
-    throw new RequestError(401, "Sign in again to delete your account.");
+    throw new RequestError(401, "Sign in to Gamify to use this feature.", { "WWW-Authenticate": "Bearer" });
   }
-  const confirmation = await readJson(request, 256);
-  if (confirmation?.confirmation !== "DELETE") throw new RequestError(400, "Type DELETE to confirm account deletion.");
+  const settings = accountSettings(env);
+  if (!settings.enabled) throw new RequestError(503, "Gamify accounts are unavailable on this deployment.");
 
   const base = settings.url + "/auth/v1";
   const verified = await callAuth(base + "/user", {
     headers: { apikey: settings.publishableKey, Authorization: `Bearer ${token}` },
   });
   if (verified.status === 429) throw new RequestError(429, "Too many account requests. Try again shortly.");
-  if ([400, 401, 403, 404].includes(verified.status)) throw new RequestError(401, "Sign in again to delete your account.");
+  if ([400, 401, 403, 404].includes(verified.status)) {
+    throw new RequestError(401, "Your Gamify session is no longer valid. Sign in again.", { "WWW-Authenticate": "Bearer" });
+  }
   if (!verified.ok) throw new RequestError(502, "The account service could not verify your session. Try again.");
   const user = await verified.json().catch(() => null);
   if (typeof user?.id !== "string" || !uuid.test(user.id)) throw new RequestError(502, "The account service returned an invalid user.");
+  if (user.is_anonymous === true) throw new RequestError(403, "Use a Gamify account to continue.");
+  return { userId: user.id, token, settings };
+}
+
+export async function deleteAccount(request, env, { userId, settings }) {
+  if (!settings.canDelete) throw new RequestError(503, "Account deletion is unavailable on this deployment.");
+  const confirmation = await readJson(request, 256);
+  if (confirmation?.confirmation !== "DELETE") throw new RequestError(400, "Type DELETE to confirm account deletion.");
 
   const secret = env.SUPABASE_SECRET_KEY.trim();
   const headers = { apikey: secret, "Content-Type": "application/json" };
   if (!secret.startsWith("sb_secret_")) headers.Authorization = `Bearer ${secret}`;
-  const deleted = await callAuth(`${base}/admin/users/${user.id}`, {
+  const deleted = await callAuth(`${settings.url}/auth/v1/admin/users/${userId}`, {
     method: "DELETE", headers, body: JSON.stringify({ should_soft_delete: false }),
   });
   if (deleted.status === 429) throw new RequestError(429, "Too many account requests. Try again shortly.");

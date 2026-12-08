@@ -7,6 +7,7 @@ import { animeTrackingDefaults, gameTrackingDefaults } from "../public/entries.j
 import { projectDefaults } from "../public/project-tracking.js";
 import { migrateWorkspace, prepareBackupImport, schemaVersion, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
+import { authEnv, mockWorkerAuth, signedHeaders } from "./worker-auth-fixture.js";
 
 const [game, , , anime, , project] = demoEntries;
 const migratedGame = { ...gameTrackingDefaults, ...game };
@@ -51,7 +52,8 @@ test("merge keeps existing entries and lists when IDs match", () => {
   assert.deepEqual(prepareBackupImport(current, backup, "replace"), backup);
 });
 
-test("D1 migrates existing data, restores deletions and guards backup replacement by revision", async () => {
+test("D1 migrates existing data, restores deletions and guards backup replacement by revision", async (context) => {
+  mockWorkerAuth(context);
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: "workspace-test", compatibilityDate: "2026-12-07", modules: true,
     script: "export default { fetch() { return new Response('ok'); } };",
@@ -72,9 +74,9 @@ test("D1 migrates existing data, restores deletions and guards backup replacemen
     const origin = "http://localhost";
     function request(path, method = "GET", data) {
       return worker.fetch(new Request(origin + path, {
-        method, headers: { Origin: origin, "Content-Type": "application/json" },
+        method, headers: { ...signedHeaders, Origin: origin, "Content-Type": "application/json" },
         body: data === undefined ? undefined : JSON.stringify(data),
-      }), { DB });
+      }), { ...authEnv, DB });
     }
     const workspace = async () => (await request("/api/entries")).json();
     const initial = await workspace();

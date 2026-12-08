@@ -8,6 +8,7 @@ import { normalizeListOptions, sortAndFilterEntries } from "../public/list-optio
 import { applyMalImport, prepareMalImport } from "../public/mal-import.js";
 import { schemaVersion, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
+import { authEnv, mockWorkerAuth, signedHeaders } from "./worker-auth-fixture.js";
 
 const show = {
   ...animeTrackingDefaults, id: "mal-5", category: "anime", title: "Personal title", notes: "Keep my review",
@@ -78,7 +79,7 @@ test("Jikan proxy maps metadata and handles rate limits and release dates", asyn
   const calls = [];
   let code = 200;
   let fallback = false;
-  context.mock.method(globalThis, "fetch", async (target) => {
+  mockWorkerAuth(context, async (target) => {
     const url = new URL(target);
     calls.push(url);
     if (code === 429) return new Response(null, { status: code });
@@ -91,7 +92,7 @@ test("Jikan proxy maps metadata and handles rate limits and release dates", asyn
       images: { jpg: { image_url: "https://cdn.myanimelist.net/images/anime/1/2.jpg" } },
     }] });
   });
-  const request = (path) => worker.fetch(new Request("http://localhost/api/anime/" + path), {});
+  const request = (path) => worker.fetch(new Request("http://localhost/api/anime/" + path, { headers: signedHeaders }), authEnv);
   const { anime: [item] } = await (await request("search?q=example")).json();
   assert.equal(calls[0].hostname, "api.jikan.moe");
   assert.equal(item.season, "Winter");
@@ -109,7 +110,8 @@ test("Jikan proxy maps metadata and handles rate limits and release dates", asyn
   assert.equal(calls.at(-1).hostname, "api.jikan.moe");
 });
 
-test("D1 migration and targeted episode and MAL writes preserve personal fields", async () => {
+test("D1 migration and targeted episode and MAL writes preserve personal fields", async (context) => {
+  mockWorkerAuth(context);
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: "anime-tracking-test", compatibilityDate: "2026-12-07", modules: true,
     script: "export default { fetch() { return new Response('ok'); } };",
@@ -136,9 +138,9 @@ test("D1 migration and targeted episode and MAL writes preserve personal fields"
     const origin = "http://localhost";
     function request(path, body, method = body ? "POST" : "GET") {
       return worker.fetch(new Request(origin + path, {
-        method, headers: { Origin: origin, "Content-Type": "application/json" },
+        method, headers: { ...signedHeaders, Origin: origin, "Content-Type": "application/json" },
         body: body && JSON.stringify(body),
-      }), { DB });
+      }), { ...authEnv, DB });
     }
     const progress = await request("/api/anime/mal-5/progress", { step: 1, today });
     assert.equal(progress.status, 200);

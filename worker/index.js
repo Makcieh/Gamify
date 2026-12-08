@@ -1,5 +1,5 @@
 import { saveAnime } from "../public/anime-tracking.js";
-import { accountConfig, deleteAccount } from "./accounts.js";
+import { accountConfig, deleteAccount, isLegacyOwner, requireSession } from "./accounts.js";
 import { externalEntryId, saveProject, validDate, validateEntry } from "../public/entries.js";
 import { recordsGameActivity } from "../public/game-tracking.js";
 import { importBatchSize, importedGames } from "../public/import-data.js";
@@ -7,7 +7,7 @@ import { editAnime, importMal, updateEpisodes } from "./anime.js";
 import { animeEpisode, animeSearch, steamLibrary } from "./catalogs.js";
 import { startGame, updateGame } from "./games.js";
 import { json, readJson, RequestError } from "./http.js";
-import { malRoute } from "./mal.js";
+import { malCallbackToken, malRoute } from "./mal.js";
 import { actOnProject, editProject } from "./projects.js";
 import { syncSteam } from "./steam-sync.js";
 import { importWorkspace, readWorkspace, restoreEntry } from "./workspace.js";
@@ -81,6 +81,19 @@ async function importRoute(request, env) {
   return json({ imported: parsed.length });
 }
 
+async function limitCatalog(binding, userId, service) {
+  let result;
+  try {
+    result = await binding?.limit({ key: userId });
+  } catch {
+    throw new RequestError(503, `${service} is temporarily unavailable. Try again shortly.`);
+  }
+  if (!result) throw new RequestError(503, `${service} is temporarily unavailable. Try again shortly.`);
+  if (result.success !== true) {
+    throw new RequestError(429, `Too many ${service} requests. Try again in a minute.`, { "Retry-After": "60" });
+  }
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -90,7 +103,29 @@ export default {
     }
     try {
       if (url.pathname === "/api/account/config" && method === "GET") return accountConfig(env);
-      if (url.pathname === "/api/account/delete" && method === "POST") return await deleteAccount(request, env);
+      const session = await requireSession(request, env, malCallbackToken(request, url));
+      if (url.pathname === "/api/account/delete" && method === "POST") return await deleteAccount(request, env, session);
+      if (url.pathname === "/api/anime/search" && method === "GET") {
+        await limitCatalog(env.JIKAN_LIMIT, session.userId, "anime catalog");
+        return await animeSearch(url);
+      }
+      const catalogEpisode = /^\/api\/anime\/catalog\/([1-9]\d{0,9})\/episodes\/([1-9]\d{0,4})$/.exec(url.pathname);
+      if (catalogEpisode && method === "GET") {
+        if (Number(catalogEpisode[2]) > 10000) throw new RequestError(400, "The episode number is out of range.");
+        await limitCatalog(env.JIKAN_LIMIT, session.userId, "anime catalog");
+        return await animeEpisode(catalogEpisode[1], catalogEpisode[2]);
+      }
+      const owner = isLegacyOwner(env, session.userId);
+      if (url.pathname === "/api/steam" && method === "POST") {
+        const body = request.body || request.headers.has("Content-Type") ? await readJson(request, 1000) : {};
+        if (!body || typeof body !== "object" || Array.isArray(body)
+          || (body.account !== undefined && (typeof body.account !== "string" || body.account.length > 160))) {
+          throw new RequestError(400, "Enter a 17-digit SteamID64 or a Steam Community profile URL.");
+        }
+        await limitCatalog(env.STEAM_LIMIT, session.userId, "Steam");
+        return await steamLibrary(env, body.account, owner ? env.STEAM_ID : undefined);
+      }
+      if (env.DB && !owner) throw new RequestError(403, "This account does not have access to the original D1 workspace.");
       const entries = /^\/api\/entries(?:\/([a-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (entries) return await entriesRoute(request, env, entries[1]);
       const project = /^\/api\/projects\/([a-z0-9-]{1,64})\/action$/.exec(url.pathname);
@@ -103,9 +138,6 @@ export default {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
         return await startGame(request, env.DB, game[1]);
       }
-      if (url.pathname === "/api/anime/search" && method === "GET") return await animeSearch(url);
-      const catalogEpisode = /^\/api\/anime\/catalog\/([1-9]\d{0,9})\/episodes\/([1-9]\d{0,4})$/.exec(url.pathname);
-      if (catalogEpisode && method === "GET") return await animeEpisode(catalogEpisode[1], catalogEpisode[2]);
       const anime = /^\/api\/anime\/([a-z0-9-]{1,64})\/progress$/.exec(url.pathname);
       if (anime && method === "POST") {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
@@ -114,10 +146,6 @@ export default {
       if (url.pathname === "/api/anime/import" && method === "POST") {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
         return await importMal(request, env.DB);
-      }
-      if (url.pathname === "/api/steam" && method === "POST") {
-        const body = request.headers.has("Content-Type") ? await readJson(request, 1000) : undefined;
-        return await steamLibrary(env, body?.account);
       }
       if (url.pathname === "/api/steam/sync" && method === "POST") {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
@@ -128,11 +156,11 @@ export default {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
         return url.pathname.endsWith("/import") ? await importWorkspace(request, env.DB) : await restoreEntry(request, env.DB);
       }
-      if (/^\/api\/mal(?:\/|$)/.test(url.pathname)) return await malRoute(request, url, env);
+      if (/^\/api\/mal(?:\/|$)/.test(url.pathname)) return await malRoute(request, url, env, session.token);
       return json({ error: "This endpoint does not exist." }, 404);
     } catch (error) {
-      if (error instanceof RequestError) return json({ error: error.message }, error.status);
-      console.error(error);
+      if (error instanceof RequestError) return json({ error: error.message }, error.status, error.headers);
+      console.error("Gamify Worker request failed.", error?.name);
       return json({ error: "Gamify could not complete this request. Try again in a moment." }, 500);
     }
   },

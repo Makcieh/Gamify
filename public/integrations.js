@@ -5,7 +5,7 @@ import { prepareMalImport, readMalExport } from "./mal-import.js";
 import { prepareSteamSync } from "./steam-sync.js";
 import { escapeHtml } from "./views.js";
 
-export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport, hasAnime, openManual }) {
+export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport, hasAnime, openManual, getScope }) {
   const dialog = document.querySelector("#integration");
   const title = document.querySelector("#integration-title");
   const content = document.querySelector("#integration-content");
@@ -23,7 +23,7 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
   }
 
   function show(heading, body, source) {
-    if (dialog.open) return;
+    if (dialog.open || pending) return;
     trigger = source;
     title.textContent = heading;
     content.innerHTML = body;
@@ -33,16 +33,18 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
 
   async function perform(operation, progress = "") {
     if (pending) return;
+    const scope = getScope();
+    const active = () => dialog.open && getScope() === scope;
     pending = true;
     content.setAttribute("aria-busy", "true");
     const controls = [...dialog.querySelectorAll("button:not(:disabled), input:not(:disabled)")];
     for (const control of controls) control.disabled = true;
     showMessage(progress);
     try {
-      await operation();
-      if (message.textContent === progress) showMessage();
+      await operation(active);
+      if (active() && message.textContent === progress) showMessage();
     } catch (failure) {
-      showMessage(failure.message, true);
+      if (active()) showMessage(failure.message, true);
     } finally {
       for (const control of controls) {
         if (control.isConnected && control.dataset.intAction !== "saved") control.disabled = false;
@@ -59,7 +61,7 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         <h3>Steam</h3>
         <form id="steam-import" class="integration-search">
           <label for="steam-account">SteamID64 or Steam profile URL</label>
-          <input id="steam-account" name="account" type="text" maxlength="160" autocomplete="off" placeholder="Leave blank to use the server account">
+          <input id="steam-account" name="account" type="text" maxlength="160" autocomplete="off" placeholder="17-digit Steam ID or profile URL">
           <button class="button primary" type="submit">Preview Steam sync</button>
         </form>
         <div class="steam-sync-review" id="steam-sync-review" hidden></div>
@@ -153,8 +155,9 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         <h3>Send progress to MyAnimeList</h3>
         <div id="mal-connection"></div>
       </section>`, source);
-    return perform(async () => {
-      accountContent(await api("/mal"));
+    return perform(async (active) => {
+      const account = await api("/mal");
+      if (active()) accountContent(account);
     }, "Checking connection…");
   }
 
@@ -200,14 +203,15 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         showMessage("Enter at least two characters to search.", true);
         return;
       }
-      void perform(async () => {
+      void perform(async (active) => {
         const response = await api(`/anime/search?${new URLSearchParams({ q: query })}`);
+        if (!active()) return;
         results = response.anime;
         animeResults();
       }, "Searching…");
     } else if (event.target.id === "steam-import") {
       const account = data.get("account").trim();
-      void perform(async () => {
+      void perform(async (active) => {
         clearSteamReview();
         const [{ games }, workspace] = await Promise.all([
           api("/steam", {
@@ -215,21 +219,23 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
           }),
           getWorkspace(),
         ]);
-        showSteamReview(games, workspace);
+        if (active()) showSteamReview(games, workspace);
       }, "Checking your Steam library…");
     } else if (event.target.id === "mal-import") {
       const file = data.get("file");
-      void perform(async () => {
+      void perform(async (active) => {
         clearMalReview();
         const [records, workspace] = await Promise.all([readMalExport(file), getWorkspace()]);
-        showMalReview(records, workspace);
+        if (active()) showMalReview(records, workspace);
       }, "Reading your MyAnimeList export…");
     } else if (event.target.id === "playnite-import") {
       const file = data.get("file");
-      void perform(async () => {
+      void perform(async (active) => {
         if (file.size > 10_000_000) throw new Error("Choose a CSV file smaller than 10 MB.");
-        await importLibrary(await parsePlaynite(await file.text()));
-        clearSteamReview();
+        const records = await parsePlaynite(await file.text());
+        if (!active()) return;
+        await importLibrary(records);
+        if (active()) clearSteamReview();
       }, "Importing Playnite games…");
     }
   });
@@ -261,19 +267,22 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         break;
       case "steam-confirm":
         if (!steamPreview) break;
-        void perform(async () => {
+        void perform(async (active) => {
           const { games, workspace, added, updated } = steamPreview;
+          let result;
           try {
-            await confirmSteamSync(games, workspace);
+            result = await confirmSteamSync(games, workspace);
           } catch (error) {
-            if (error.status === 409) {
+            if (error.status === 409 && active()) {
               clearSteamReview();
-              showSteamReview(games, await getWorkspace());
+              const current = await getWorkspace();
+              if (active()) showSteamReview(games, current);
             }
             throw error;
           }
+          if (!active()) return;
           clearSteamReview();
-          showMessage(`Steam sync complete. ${added} added, ${updated} updated.`);
+          showMessage(result?.pendingSync ? "Steam changes queued for sync." : `Steam sync complete. ${added} added, ${updated} updated.`);
         }, "Saving Steam changes…").then(() => {
           if (!steamPreview && dialog.open) content.querySelector("#steam-import button").focus();
         });
@@ -285,19 +294,22 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         break;
       case "mal-confirm":
         if (!malPreview) break;
-        void perform(async () => {
+        void perform(async (active) => {
           const { records, workspace, added, updated } = malPreview;
+          let result;
           try {
-            await confirmMalImport(records, workspace);
+            result = await confirmMalImport(records, workspace);
           } catch (error) {
-            if (error.status === 409) {
+            if (error.status === 409 && active()) {
               clearMalReview();
-              showMalReview(records, await getWorkspace());
+              const current = await getWorkspace();
+              if (active()) showMalReview(records, current);
             }
             throw error;
           }
+          if (!active()) return;
           clearMalReview();
-          showMessage(`MyAnimeList import complete. ${added} added, ${updated} updated.`);
+          showMessage(result?.pendingSync ? "MyAnimeList changes queued for sync." : `MyAnimeList import complete. ${added} added, ${updated} updated.`);
         }, "Saving your anime list…").then(() => {
           if (!malPreview && dialog.open) content.querySelector("#mal-import button").focus();
         });
@@ -305,8 +317,9 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
       case "select-anime": {
         const item = results[Number(button.dataset.index)];
         if (!item) break;
-        void perform(async () => {
+        void perform(async (active) => {
           await addAnime(item);
+          if (!active()) return;
           button.dataset.intAction = "saved";
           button.textContent = "Added";
           button.setAttribute("aria-label", `Added ${item.title}`);
@@ -315,15 +328,18 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         break;
       }
       case "connect":
-        void perform(async () => {
+        void perform(async (active) => {
           const { authorizationUrl } = await api("/mal/connect", { method: "POST" });
-          location.assign(authorizationUrl);
+          if (active()) location.assign(authorizationUrl);
         }, "Opening MyAnimeList…");
         break;
       case "disconnect":
-        void perform(async () => {
-          accountContent(await api("/mal", { method: "DELETE" }));
-          showMessage("MyAnimeList disconnected.");
+        void perform(async (active) => {
+          const account = await api("/mal", { method: "DELETE" });
+          if (active()) {
+            accountContent(account);
+            showMessage("MyAnimeList disconnected.");
+          }
         }, "Disconnecting…");
         break;
     }

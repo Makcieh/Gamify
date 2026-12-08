@@ -4,6 +4,7 @@ import { icon } from "./icons.js";
 
 const returnKey = "gamify.auth-return";
 const recoveryKey = "gamify.auth-recovery";
+const configKey = "gamify.auth-public-config";
 
 function tabValue(key, value) {
   try {
@@ -36,7 +37,7 @@ function requireSuccess({ data, error }) {
   return data;
 }
 
-export function setupAccounts({ main, api, render, notify }) {
+export function setupAccounts({ main, api, render, notify, onWorkspaceSession }) {
   const name = document.querySelector("#workspace-name");
   const avatar = document.querySelector("#workspace-avatar");
   const footerLink = document.querySelector("#workspace-auth");
@@ -138,7 +139,18 @@ export function setupAccounts({ main, api, render, notify }) {
       variant = "login";
     }
     chrome();
+    onWorkspaceSession?.(session ? {
+      client, userId: session.user.id, project: config.url, legacyWorkspace: config.legacyWorkspace === true,
+    } : null);
     return true;
+  }
+
+  async function accessToken() {
+    if (!session) return;
+    const userId = session.user.id;
+    const { data, error } = await client.auth.getSession();
+    if (error || userId !== session?.user.id || userId !== data.session?.user.id) return;
+    return data.session.access_token;
   }
 
   function goWorkspace() {
@@ -178,7 +190,19 @@ export function setupAccounts({ main, api, render, notify }) {
     startupError = "";
     let outcome;
     try {
-      config = await api("/account/config");
+      try {
+        config = await api("/account/config");
+        try {
+          if (config.enabled) localStorage.setItem(configKey, JSON.stringify(config));
+          else localStorage.removeItem(configKey);
+        } catch {
+          // Account sign-in can work without a cached public configuration.
+        }
+      } catch (error) {
+        if (navigator.onLine) throw error;
+        config = JSON.parse(localStorage.getItem(configKey) || "null");
+        if (!config?.enabled) throw error;
+      }
       if (!config.enabled) return;
       if (!client) {
         const sdk = await loadSdk();
@@ -219,8 +243,15 @@ export function setupAccounts({ main, api, render, notify }) {
           outcome = { text: accountError(error), isError: true };
         }
       } else {
-        const data = requireSuccess(await auth.getSession());
-        setSession(data.session);
+        const result = await auth.getSession();
+        if (result.error && !navigator.onLine) {
+          const prefix = new URL(config.url).hostname.split(".")[0];
+          const cached = JSON.parse(localStorage.getItem(`sb-${prefix}-auth-token`) || "null");
+          if (cached?.access_token && cached.user?.id) setSession(cached);
+          else throw result.error;
+        } else {
+          setSession(requireSuccess(result).session);
+        }
         if (session && tabValue(recoveryKey) === session.user.id) requireRecovery();
         else if (session && location.hash === "#account") location.hash = "settings";
       }
@@ -344,12 +375,10 @@ export function setupAccounts({ main, api, render, notify }) {
       return "Password updated.";
     },
     async delete(values) {
-      const { session: current } = requireSuccess(await client.auth.getSession());
-      if (!current) throw { code: "session_not_found" };
       try {
         await api("/account/delete", {
           method: "POST",
-          headers: { "Content-Type": "application/json", Authorization: `Bearer ${current.access_token}` },
+          headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ confirmation: values.confirmation }),
         });
       } catch (error) {
@@ -421,5 +450,5 @@ export function setupAccounts({ main, api, render, notify }) {
     }
   });
 
-  return { initialize, routeChanged, view };
+  return { initialize, routeChanged, view, accessToken };
 }

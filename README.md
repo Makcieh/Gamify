@@ -18,16 +18,16 @@ Browser upgrades carry forward existing entries and save the versioned format on
 
 ## Supabase workspace schema
 
-Phase A provides the database foundation for private accounts. The cloud workspace schema starts at version 8. Browser storage and JSON backups use the existing version 7 format. The application keeps tags as arrays on entries so tags round-trip with backups. Project subtasks and activity are separate Postgres rows with an explicit position. The schema stores database sync timestamps separately from historical activity dates.
+Supabase stores private account workspaces at cloud schema version 9. Browser storage and JSON backups use the existing version 7 format. The application keeps tags as arrays on entries so tags round-trip with backups. Project subtasks and activity are separate Postgres rows with an explicit position. The schema stores database sync timestamps separately from historical activity dates.
 
-1. Open a development Supabase project's **SQL Editor** and run the entire [workspace migration](supabase/migrations/20261208000100_workspace.sql). Supabase provides the `auth.users` table and the `anon` and `authenticated` roles used by the migration. [Supabase database migrations](https://supabase.com/docs/guides/local-development/overview)
-2. Run [the ownership and integrity tests](supabase/tests/workspace_rls.sql) in a new SQL Editor query. The script creates two synthetic accounts, exercises both authenticated and anonymous access, and rolls back its fixtures. Expect **Phase A ownership and integrity tests passed on all seven tables**.
+1. In a development Supabase project's **SQL Editor**, apply the [workspace migration](supabase/migrations/20261208000100_workspace.sql) if it has not already been applied. Then apply the [workspace sync migration](supabase/migrations/20261208000200_workspace_sync.sql). [Supabase database migrations](https://supabase.com/docs/guides/local-development/database-migrations)
+2. Run the [ownership tests](supabase/tests/workspace_rls.sql) and [sync transaction tests](supabase/tests/workspace_sync.sql) in separate SQL Editor queries. The scripts create synthetic users, exercise authenticated and anonymous access, and roll back their fixtures.
 
 The SQL test checks RLS and owner-only reads, inserts, updates, and deletes on `profiles`, `games`, `anime`, `projects`, `project_tasks`, `project_activity`, and `saved_lists`. It also checks owner reassignment, links to another account's projects, same-account Steam and MAL duplicates, server-managed timestamps, automatic private profiles, and the cascade when a test Auth user is deleted. [Supabase RLS guide](https://supabase.com/docs/guides/database/postgres/row-level-security)
 
 ### Enable sign-in
 
-Apply the workspace migration first. For local development, add the values below to `.dev.vars` and run `npm.cmd run dev` in Windows PowerShell or `npm run dev` elsewhere. In Cloudflare, set the public values as Worker variables and the optional deletion key as a Worker secret. Use a deployment with browser storage. A deployment with the original shared D1 binding keeps account sign-in disabled. Export your D1 workspace before switching storage deployments if you want to carry its data forward.
+Sign in to the Supabase dashboard when you are ready to select the project, apply both workspace migrations, and configure Auth. People using Gamify sign in through the app. For local development, add the values below to `.dev.vars` and run `npm.cmd run dev` in Windows PowerShell or `npm run dev` elsewhere. In Cloudflare, use the production Worker's **Settings → Variables and Secrets** to set runtime variables and secrets. An existing D1 workspace can be exported and imported into Supabase or kept for one designated owner.
 
 | Variable | Where it comes from |
 | --- | --- |
@@ -35,6 +35,7 @@ Apply the workspace migration first. For local development, add the values below
 | `SUPABASE_PUBLISHABLE_KEY` | Publishable key in **Settings → API Keys**. A legacy anon key also works. |
 | `SUPABASE_OAUTH_PROVIDERS` | Optional comma-separated list of configured providers, such as `google,github,discord` |
 | `SUPABASE_SECRET_KEY` | Optional server-only key that enables account deletion. A legacy service-role key also works. |
+| `GAMIFY_LEGACY_OWNER_ID` | Optional User UID from **Authentication → Users** for the account that can open the original D1 workspace or use the server's default Steam profile. |
 
 Use [`.env.example`](.env.example) as a reference. Only the project URL and publishable key are intended for browser code. [Supabase API keys](https://supabase.com/docs/guides/getting-started/api-keys)
 
@@ -45,9 +46,24 @@ Use [`.env.example`](.env.example) as a reference. Only the project URL and publ
 
 For email confirmation or recovery across devices, the app also supports token-hash links. In a Supabase email template's HTML link, append `?token_hash={{ .TokenHash }}&amp;type=email` to the Gamify root for signup confirmation or `?token_hash={{ .TokenHash }}&amp;type=recovery` for password reset. Use a root URL appropriate to that environment. [Supabase email templates](https://supabase.com/docs/guides/auth/auth-email-templates)
 
-Open **Sign in or create an account** in the sidebar, or use the account icon on a narrow screen. Confirm the signup email, sign in, and open **Account settings** from the account menu. Try changing the display name, email, and password. The original workspace stays on this device for both guests and signed-in users during Phase B. The SDK handles session persistence and refresh. The local start script and Wrangler's custom build copy the SDK bundle from the lockfile-installed npm package. [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/)
+Open **Sign in or create an account** in the sidebar, or use the account icon on a narrow screen. Confirm the signup email, sign in, and open **Account settings** from the account menu. The SDK handles session persistence and refresh. The local start script and Wrangler's custom build copy the SDK bundle from the lockfile-installed npm package. [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/)
 
 For a deletion test, use a disposable account. In **Account settings → Delete account**, type `DELETE` and confirm. The Worker verifies the Supabase session and deletes the authenticated account. Supabase foreign keys remove its owned rows. The workspace saved on the device remains available.
+
+### Worker API access
+
+Gamify sends the current access token as an Authorization bearer header. The Worker verifies it with Supabase Auth before serving workspace data or contacting a catalog. The public account configuration endpoint supplies the project URL and publishable key for sign-in. A private browser window should receive HTTP 401 when opening `/api/entries` directly. [Supabase getUser](https://supabase.com/docs/reference/javascript/auth-getuser)
+
+Steam allows six requests per minute per signed-in user. Anime search and episode checks share a limit of 20 requests per minute per signed-in user. Cloudflare enforces these limits per location and returns HTTP 429 through Gamify when the limit is reached. The standalone preview applies the same quotas in memory. [Workers rate limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+
+### Sync and import
+
+Guests use the device workspace. Sign in to load your Supabase workspace. On the first sign-in with device data, review the counts, download a JSON backup if you want a copy, and choose **Merge into account** or **Skip**. Merge matches Steam and MyAnimeList IDs and keeps the account's matching entries. The local copy stays on the device and is available after sign-out. You can reopen the import from the sync menu.
+
+- Edits appear immediately and queue on this device until Supabase acknowledges them. The toolbar shows **Syncing**, **Synced**, **Offline**, or **Error**. A workspace that has loaded once can keep accepting edits in the open app while offline. On reconnect, pending operations retry in order. Completed operation receipts are retained for 30 days to protect retries after a lost response.
+- The last accepted server write stays authoritative for an entry. If another device changes the same entry first, Gamify rolls back the optimistic edit, shows an error, and keeps the proposal in the sync menu. Review it before choosing **Apply these edits**. You can also **Download retained edits**. Workspace replacements require a fresh preview when the server revision changes.
+- **Backup & restore** exports or imports the workspace you're using. A signed-in backup includes the visible workspace with pending edits. The sync menu can export rejected edits separately. Signing out returns to the device workspace. The cache and unsent queue are stored under the Supabase project and account so they can resume on the same device.
+- To test cross-device sync, edit an entry in one browser profile and sign in with the same account in another. Use **Sync now** to fetch the latest copy. Test two competing edits with one browser offline, then reconnect it and review the retained edit.
 
 ## Dashboard
 
@@ -90,14 +106,14 @@ Use **Duplicate project** in the editor to copy its saved details and checklist 
 ### Steam
 
 1. Get a [Steam Web API key](https://steamcommunity.com/dev/apikey). To share a library with the API, go to **Steam Profile → Edit Profile → Privacy Settings** and set **Game details** to **Public**. [Steam library API](https://partner.steamgames.com/doc/webapi/IPlayerService/#GetOwnedGames)
-2. For local development, add the following to an untracked `.dev.vars` file and restart the preview. Set `STEAM_ID` if you want a default account. In production, protect the Worker with Cloudflare Access first, then configure `STEAM_API_KEY` as a Worker secret and the optional `STEAM_ID` as a Worker variable under **Settings → Variables and Secrets**. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+2. Set up Gamify sign-in, add the following to an untracked `.dev.vars` file, and restart the local preview. In production, configure `STEAM_API_KEY` as a Worker secret. To provide a default profile for your account, also set `STEAM_ID` and `GAMIFY_LEGACY_OWNER_ID` as Worker variables. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
    ```dotenv
    STEAM_ID=YOUR_17_DIGIT_ID
    STEAM_API_KEY=YOUR_STEAM_WEB_API_KEY
    ```
 
-3. Open **Game Library → Import games** and enter a **17-digit SteamID64** or a **Steam Community profile URL**, such as a custom URL ending in `/id/yourname`. Leave the field blank to use the server account. Click **Preview Steam sync**, review the new, updated, and unchanged counts, then choose **Confirm sync** or **Cancel**. Games are matched by Steam App ID. Re-sync refreshes playtime, last played, and artwork from Steam while preserving your saved titles, notes, tags, statuses, and other edits.
+3. Sign in to Gamify and open **Game Library → Import games**. Enter a **17-digit SteamID64** or a **Steam Community profile URL**, such as a custom URL ending in `/id/yourname`. The designated owner can leave the field blank if a default is configured. Click **Preview Steam sync**, review the new, updated, and unchanged counts, then choose **Confirm sync** or **Cancel**. Games are matched by Steam App ID. Re-sync refreshes playtime, last played, and artwork from Steam while preserving your saved titles, notes, tags, statuses, and other edits.
 
 Existing D1 workspaces should apply migration `0004_steam_metadata.sql` before deploying this update.
 
@@ -107,7 +123,7 @@ In Playnite’s **Library Exporter Advanced** add-on, use English column headers
 
 ### Anime catalog
 
-Open **Anime Watchlist → Add a show** and search by title. Select a result to add it to **Plan to watch** with its poster, episode count, genres, season, year, studio, and airing information when available. Catalog search uses Jikan with Tenrai as a fallback and needs no account or API key. **Enter manually** opens the regular form. [Jikan API](https://docs.api.jikan.moe/)
+Sign in to Gamify, then open **Anime Watchlist → Add a show** and search by title. Select a result to add it to **Plan to watch** with its poster, episode count, genres, season, year, studio, and airing information when available. Catalog search uses Jikan with Tenrai as a fallback and needs no catalog API key. **Enter manually** also works in the device workspace. [Jikan API](https://docs.api.jikan.moe/)
 
 ### MyAnimeList import
 
@@ -115,7 +131,7 @@ Download your anime list from [MyAnimeList export](https://myanimelist.net/panel
 
 ### MyAnimeList account
 
-Sending progress to MyAnimeList uses the Worker and D1. Apply the migrations below and enable Cloudflare Access before adding provider credentials. Register a MyAnimeList **Web** application with the exact redirect URI `https://YOUR_WORKER_HOST/api/mal/callback`. Configure `MAL_CLIENT_ID` and `MAL_REDIRECT_URI` as Worker variables and `MAL_CLIENT_SECRET` as a Worker secret. For a locally registered redirect, run Wrangler with D1 and put the matching settings in `.dev.vars`. [MyAnimeList application registration](https://myanimelist.net/apiconfig)
+Sending progress to MyAnimeList uses the Worker and D1 and requires the designated owner to sign in. Apply the migrations below and register a MyAnimeList **Web** application with the exact redirect URI `https://YOUR_WORKER_HOST/api/mal/callback`. Configure `MAL_CLIENT_ID` and `MAL_REDIRECT_URI` as Worker variables and `MAL_CLIENT_SECRET` as a Worker secret. For a locally registered redirect, run Wrangler with D1 and put the matching settings in `.dev.vars`. [MyAnimeList application registration](https://myanimelist.net/apiconfig)
 
 Under **Anime Watchlist → MyAnimeList**, choose **Connect MyAnimeList**. Open an anime added from the catalog and choose **Send saved progress to MyAnimeList** to add or update its status and watched episode count on that account. This sends the saved progress for one show at a time.
 
@@ -132,9 +148,9 @@ Under **Anime Watchlist → MyAnimeList**, choose **Connect MyAnimeList**. Open 
 
    Wrangler prints your Worker URL. The first deployment uses browser storage scoped to that URL. Entries saved on localhost stay accessible at localhost. Continue developing locally and run the deploy command again when changes are ready. [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)
 
-2. For private use, protect the app and its API with Cloudflare Access. In **Workers & Pages → your Worker → Access**, protect **All traffic** and allow your email address. Verify that a private browser window prompts for sign-in on both the homepage and `/api/entries`. Then add your Steam settings under **Settings → Variables and Secrets**. Use **Secret** for `STEAM_API_KEY` and **Text** for `STEAM_ID`. Wrangler preserves dashboard variables on subsequent deploys. [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) · [Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/)
+2. Follow **Enable sign-in** to set up Supabase and the Worker's runtime variables and secrets. Supabase accounts provide cloud sync. For a private deployment, you can also restrict who can open the site using Cloudflare Access. [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker)
 
-3. To sync entries across devices, create a D1 database.
+3. If maintaining the original single-owner D1 workspace, keep your existing D1 binding or create a database. Set `GAMIFY_LEGACY_OWNER_ID` to that owner's Supabase User UID. Skip the remaining D1 setup if using Supabase for all accounts.
 
    ```powershell
    npx wrangler d1 create gamify-db

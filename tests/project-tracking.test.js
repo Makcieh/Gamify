@@ -7,6 +7,7 @@ import { normalizeListOptions, projectDueState, sortAndFilterEntries } from "../
 import { isStaleProject, projectAction, projectProgress } from "../public/project-tracking.js";
 import { schemaVersion, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
+import { authEnv, mockWorkerAuth, signedHeaders } from "./worker-auth-fixture.js";
 
 const now = new Date(2026, 11, 8, 12);
 const legacy = {
@@ -82,7 +83,8 @@ test("project views combine archive, tag, priority, due date and last update fil
   assert.equal(isStaleProject(legacy, now), false);
 });
 
-test("D1 preserves legacy project progress and applies guarded project actions", async () => {
+test("D1 preserves legacy project progress and applies guarded project actions", async (context) => {
+  mockWorkerAuth(context);
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: "project-tracking-test", compatibilityDate: "2026-12-07", modules: true,
     script: "export default { fetch() { return new Response('ok'); } };",
@@ -104,9 +106,9 @@ test("D1 preserves legacy project progress and applies guarded project actions",
     const origin = "http://localhost";
     function request(path, body, method = body ? "POST" : "GET") {
       return worker.fetch(new Request(origin + path, {
-        method, headers: { Origin: origin, "Content-Type": "application/json" },
+        method, headers: { ...signedHeaders, Origin: origin, "Content-Type": "application/json" },
         body: body && JSON.stringify(body),
-      }), { DB });
+      }), { ...authEnv, DB });
     }
     const entryPath = "/api/entries/" + id;
     const actionPath = "/api/projects/" + id + "/action";

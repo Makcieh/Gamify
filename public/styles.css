@@ -109,6 +109,20 @@ h1, h2, p { margin: 0; }
 .icon-button:hover { color: var(--text); background: var(--surface-hover); }
 .icon-button svg { width: 17px; height: 17px; }
 .mobile-account { display: none; color: var(--accent); border-color: #424661; background: #242640; }
+.workspace-toolbar { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.sync-menu { position: relative; }
+.sync-menu > summary { list-style: none; cursor: pointer; padding: 6px 8px; border-radius: 7px; border: 1px solid #3b3f59; color: #c7d0f4; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.sync-menu > summary::-webkit-details-marker { display: none; }
+.sync-menu > summary[data-state=synced] { color: #a7ebca; border-color: #36594c; background: #263a36; }
+.sync-menu > summary[data-state=offline], .sync-menu > summary[data-state=error] { color: #ffd29b; border-color: #5b4935; background: #3a2e27; }
+.sync-content { position: absolute; z-index: 5; right: 0; top: calc(100% + 6px); width: min(245px, 80vw); max-height: 58vh; overflow: auto; display: grid; gap: 7px; padding: 11px; border: 1px solid #41445f; border-radius: 10px; background: #202232; box-shadow: 0 8px 22px #0007; }
+.sync-content p, .sync-content li { font-size: 12px; color: var(--muted); line-height: 1.45; overflow-wrap: anywhere; }
+.sync-content .button { justify-self: start; min-height: 31px; font-size: 12px; }
+.sync-retained-edit { padding-top: 7px; border-top: 1px solid var(--line); }
+.sync-retained-edit summary { cursor: pointer; font-size: 12px; font-weight: 680; }
+.sync-retained-edit ul { max-height: 110px; overflow: auto; padding-left: 15px; }
+#device-import .dialog-fields .button { justify-self: start; }
+#device-import .dialog-fields p { color: var(--muted); line-height: 1.5; }
 
 .main { width: min(100%, 1430px); margin: auto; min-height: calc(100vh - 70px); padding: 25px clamp(20px, 2.5vw, 38px) 36px; outline: 0; scroll-margin-top: 70px; }
 .account-page { width: min(100%, 420px); margin: clamp(14px, 7vh, 62px) auto 0; }
@@ -408,6 +422,8 @@ button.entry-tag { cursor: pointer; min-height: 28px; }
 }
 
 @media (max-width: 650px) {
+  .workspace-toolbar { gap: 5px; }
+  .sync-menu > summary { padding-inline: 5px; font-size: 10px; }
   .account-settings { grid-template-columns: minmax(0, 1fr); }
   .project-board { grid-template-columns: minmax(0, 1fr); }
   .app-shell { display: block; }

@@ -2,6 +2,7 @@ import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import worker from "../worker/index.js";
+import { readFileSync } from "node:fs";
 
 try {
   process.loadEnvFile?.(".dev.vars");
@@ -10,6 +11,24 @@ try {
 }
 
 const root = new URL("../public/", import.meta.url);
+// The standalone preview uses the same quotas as Wrangler without a Cloudflare binding.
+const { ratelimits } = JSON.parse(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+const env = { ...process.env };
+for (const { name, simple } of ratelimits) {
+  const counts = new Map();
+  let window;
+  env[name] = { limit({ key }) {
+    const currentWindow = Math.floor(Date.now() / (simple.period * 1000));
+    if (window !== currentWindow) {
+      window = currentWindow;
+      counts.clear();
+    }
+    const count = counts.get(key) ?? 0;
+    if (count >= simple.limit) return { success: false };
+    counts.set(key, count + 1);
+    return { success: true };
+  } };
+}
 const mime = {
   html: "text/html; charset=utf-8",
   css: "text/css; charset=utf-8",
@@ -35,8 +54,10 @@ const server = createServer(async (request, response) => {
         options.body = Readable.toWeb(request);
         options.duplex = "half";
       }
-      const result = await worker.fetch(new Request(url, options), process.env);
-      response.writeHead(result.status, Object.fromEntries(result.headers));
+      const result = await worker.fetch(new Request(url, options), env);
+      const headers = Object.fromEntries(result.headers);
+      if (headers["set-cookie"]) headers["set-cookie"] = result.headers.getSetCookie();
+      response.writeHead(result.status, headers);
       response.end(Buffer.from(await result.arrayBuffer()));
     } catch {
       response.writeHead(500, { "Content-Type": "application/json" });

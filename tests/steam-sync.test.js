@@ -6,6 +6,7 @@ import { gameTrackingDefaults, steamCoverUrl } from "../public/entries.js";
 import { applySteamSync, prepareSteamSync } from "../public/steam-sync.js";
 import { migrateWorkspace, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
+import { authEnv, mockWorkerAuth, signedHeaders } from "./worker-auth-fixture.js";
 
 const account = "76561198000000001";
 const lastPlayedAt = "2026-12-07T03:00:00.000Z";
@@ -54,16 +55,16 @@ test("version 2 and 3 backups migrate game data and preserve Steam play and artw
 function request(path, data, method = "POST", env = {}) {
   const origin = "http://localhost";
   return worker.fetch(new Request(origin + path, {
-    method, headers: { Origin: origin, "Content-Type": "application/json" },
+    method, headers: { ...signedHeaders, Origin: origin, "Content-Type": "application/json" },
     body: data === undefined ? undefined : JSON.stringify(data),
-  }), env);
+  }), { ...authEnv, ...env });
 }
 
 test("Steam requests resolve profile URLs through the proxy without returning the key", async (t) => {
   const upstream = [];
   const privateLibrary = { response: {} };
   let owned = { response: { games: [{ appid: 550, name: "Game", playtime_forever: 120, rtime_last_played: Date.parse(lastPlayedAt) / 1000, capsule_filename: "library_600x900.jpg" }] } };
-  t.mock.method(globalThis, "fetch", async (url) => {
+  mockWorkerAuth(t, async (url) => {
     upstream.push(url);
     if (url.pathname.includes("ResolveVanityURL")) return Response.json({ response: { success: 1, steamid: account } });
     return Response.json(owned);
@@ -90,7 +91,8 @@ test("Steam requests resolve profile URLs through the proxy without returning th
   assert.match((await denied.json()).error, /Privacy Settings.*Game details to Public/);
 });
 
-test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview revision", async () => {
+test("D1 upgrades Steam IDs and confirms one atomic re-sync for each preview revision", async (context) => {
+  mockWorkerAuth(context);
   const runtime = new Miniflare(convertV4MiniflareOptions({ workers: [{
     name: "steam-sync-test", compatibilityDate: "2026-12-07", modules: true,
     script: "export default { fetch() { return new Response('ok'); } };",

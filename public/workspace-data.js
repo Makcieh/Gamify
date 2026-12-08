@@ -78,13 +78,30 @@ export function validateBackup(source) {
   return { schemaVersion, entries, savedLists };
 }
 
-export function prepareBackupImport(current, backup, mode) {
-  if (mode === "replace") return backup;
+function catalogKey(entry) {
+  const appId = steamAppId(entry);
+  if (appId) return `steam-${appId}`;
+  if (entry.external?.source === "mal") return `mal-${Number(entry.external.id)}`;
+  return externalEntryId(entry.external);
+}
+
+export function prepareBackupImport(current, backup, mode, matchCatalog = false) {
+  if (mode === "replace") {
+    return matchCatalog ? prepareBackupImport({ entries: [], savedLists: [] }, backup, "merge", true) : backup;
+  }
   const entryIds = new Set(current.entries.map(({ id }) => id));
+  const catalog = new Set(matchCatalog ? current.entries.map(catalogKey).filter(Boolean) : []);
   const listIds = new Set(current.savedLists.map(({ id }) => id));
+  const added = backup.entries.filter((entry) => {
+    const key = matchCatalog ? catalogKey(entry) : undefined;
+    if (entryIds.has(entry.id) || (key && catalog.has(key))) return false;
+    entryIds.add(entry.id);
+    if (key) catalog.add(key);
+    return true;
+  });
   return {
     schemaVersion,
-    entries: [...backup.entries.filter(({ id }) => !entryIds.has(id)), ...current.entries],
+    entries: [...added, ...current.entries],
     savedLists: [...current.savedLists, ...backup.savedLists.filter(({ id }) => !listIds.has(id))],
   };
 }

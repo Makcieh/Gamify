@@ -8,8 +8,19 @@ const seconds = () => Math.floor(Date.now() / 1000);
 const cookieName = (url, type) => `${url.protocol === "https:" ? "__Host-" : ""}gamify-mal-${type}`;
 
 function cookie(request, name) {
-  return (request.headers.get("Cookie") || "").split("; ")
+  return (request.headers.get("Cookie") || "").split(";").map((part) => part.trim())
     .find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1);
+}
+
+const callbackCookieName = (url) => `${url.protocol === "https:" ? "__Secure-" : ""}gamify-mal-callback`;
+
+export function malCallbackToken(request, url) {
+  if (request.method === "GET" && url.pathname === callbackPath) return cookie(request, callbackCookieName(url));
+}
+
+function setCallbackCookie(headers, url, token, maxAge) {
+  const secure = url.protocol === "https:" ? "; Secure" : "";
+  headers.append("Set-Cookie", `${callbackCookieName(url)}=${token}; Path=${callbackPath}; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure}`);
 }
 
 function setCookie(headers, url, type, value, maxAge) {
@@ -63,7 +74,8 @@ async function tokens(env, fields, previousRefresh) {
   return { access: data.access_token, refresh, expires: seconds() + data.expires_in };
 }
 
-function startConnect(url, env) {
+function startConnect(url, env, token) {
+  if (token.length > 3800) throw new RequestError(400, "This Gamify session is too large to connect MyAnimeList.");
   const state = random();
   const verifier = random();
   const authorize = new URL("https://myanimelist.net/v1/oauth2/authorize");
@@ -73,6 +85,8 @@ function startConnect(url, env) {
   });
   const response = json({ authorizationUrl: authorize.href });
   setCookie(response.headers, url, "flow", `${state}.${verifier}`, flowLifetime);
+  // The OAuth provider returns via top-level navigation without a bearer header.
+  setCallbackCookie(response.headers, url, token, flowLifetime);
   return response;
 }
 
@@ -82,11 +96,14 @@ async function finishConnect(request, url, env) {
       Location: `/?mal=${result}#anime`, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer",
     });
     setCookie(headers, url, "flow", "", 0);
+    setCallbackCookie(headers, url, "", 0);
     return new Response(null, { status: 303, headers });
   };
   const [state, verifier] = (cookie(request, cookieName(url, "flow")) || "").split(".");
   const code = url.searchParams.get("code");
-  if (!ready(env, url) || !code || !state || !verifier || state !== url.searchParams.get("state")) return response("failed");
+  if (!ready(env, url) || !code || code.length > 2048 || /\p{Cc}/u.test(code)
+    || !/^[a-f0-9]{64}$/.test(state || "") || !/^[a-f0-9]{64}$/.test(verifier || "")
+    || state !== url.searchParams.get("state")) return response("failed");
   try {
     const session = await tokens(env, {
       grant_type: "authorization_code", code, code_verifier: verifier, redirect_uri: env.MAL_REDIRECT_URI,
@@ -147,7 +164,7 @@ async function sendEntry(request, env, session) {
   return json({ synced: true });
 }
 
-export async function malRoute(request, url, env) {
+export async function malRoute(request, url, env, token) {
   const route = url.pathname;
   const method = request.method;
   if (route === callbackPath && method === "GET") return finishConnect(request, url, env);
@@ -157,7 +174,7 @@ export async function malRoute(request, url, env) {
     return json({ configured, account: session?.account_name || null });
   }
   if (!configured) throw new RequestError(503, "Configure MyAnimeList on the Cloudflare Worker with D1 first.");
-  if (route === "/api/mal/connect" && method === "POST") return startConnect(url, env);
+  if (route === "/api/mal/connect" && method === "POST") return startConnect(url, env, token);
   if (route === "/api/mal" && method === "DELETE") {
     const id = await sessionId(request, url);
     if (id) await env.DB.prepare("DELETE FROM mal_sessions WHERE id = ?").bind(id).run();

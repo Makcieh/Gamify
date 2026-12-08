@@ -44,7 +44,19 @@
             <input id="search" type="search" aria-label="Search all entries" aria-keyshortcuts="/" placeholder="Search workspace…" autocomplete="off">
             <kbd class="search-key" aria-hidden="true">/</kbd>
           </div>
-          <button class="button primary header-add" type="button" data-action="add" aria-keyshortcuts="N"><span data-icon="plus"></span><span>Add entry</span></button>
+          <div class="workspace-toolbar">
+            <details class="sync-menu" id="sync-menu" hidden>
+              <summary id="sync-status" aria-live="polite">Syncing</summary>
+              <div class="sync-content">
+                <p id="sync-details"></p>
+                <button class="button secondary" type="button" id="sync-retry">Sync now</button>
+                <button class="button secondary" type="button" id="sync-import" hidden>Import device data</button>
+                <button class="button secondary" type="button" id="sync-download" hidden>Download retained edits</button>
+                <div id="sync-retained"></div>
+              </div>
+            </details>
+            <button class="button primary header-add" type="button" data-action="add" aria-keyshortcuts="N"><span data-icon="plus"></span><span>Add entry</span></button>
+          </div>
           <a class="icon-button mobile-account" id="mobile-account" href="#account" aria-label="Sign in" data-icon="user" hidden></a>
         </header>
         <main id="main" class="main" tabindex="-1" aria-busy="true">
@@ -81,6 +93,19 @@
       </div>
       <div id="integration-content" class="integration-content"></div>
       <p id="integration-message" class="integration-message" role="status" hidden></p>
+    </dialog>
+    <dialog id="device-import" aria-labelledby="device-import-title">
+      <div class="dialog-header"><h2 id="device-import-title">Import my local data into this account</h2></div>
+      <div class="dialog-fields">
+        <p id="device-import-summary"></p>
+        <p>Merge adds new entries and keeps matching account entries. The data saved on this device stays available.</p>
+        <button class="button secondary" type="button" id="device-backup">Download local JSON backup</button>
+      </div>
+      <p class="form-error" id="device-import-message" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="button secondary" type="button" id="device-skip">Skip</button>
+        <button class="button primary" type="button" id="device-merge">Merge into account</button>
+      </div>
     </dialog>
     <dialog id="backup-dialog" aria-labelledby="backup-title">
       <div class="dialog-header">

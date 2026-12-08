@@ -28,7 +28,9 @@ async function providerJson(url, label, { accessDeniedMessage, allowMissing, ...
 
 export async function animeSearch(url) {
   const query = url.searchParams.get("q")?.trim() || "";
-  if (query.length < 2 || query.length > 100) throw new RequestError(400, "Enter an anime title between 2 and 100 characters.");
+  if (query.length < 2 || query.length > 100 || /\p{Cc}/u.test(query)) {
+    throw new RequestError(400, "Enter an anime title between 2 and 100 characters.");
+  }
   const params = new URLSearchParams({ q: query, limit: "10", sfw: "true" });
   let catalog;
   try {
@@ -100,8 +102,8 @@ function parseSteamAccount(value) {
   if (vanity) return { vanity: vanity[1] };
 }
 
-async function resolveSteamAccount(env, account) {
-  const input = account === undefined || (typeof account === "string" && !account.trim()) ? env.STEAM_ID : account;
+async function resolveSteamAccount(env, account, defaultAccount) {
+  const input = account?.trim() || defaultAccount;
   const parsed = parseSteamAccount(input);
   if (!parsed) throw new RequestError(400, "Enter a 17-digit SteamID64 or a Steam Community profile URL.");
   if (parsed.id) return parsed.id;
@@ -114,9 +116,9 @@ async function resolveSteamAccount(env, account) {
   return response.steamid;
 }
 
-export async function steamLibrary(env, account) {
+export async function steamLibrary(env, account, defaultAccount) {
   if (!env.STEAM_API_KEY) throw new RequestError(503, "Set STEAM_API_KEY on the server to connect Steam.");
-  const id = await resolveSteamAccount(env, account);
+  const id = await resolveSteamAccount(env, account, defaultAccount);
   const endpoint = new URL("/IPlayerService/GetOwnedGames/v1/", steamApi);
   endpoint.search = new URLSearchParams({
     key: env.STEAM_API_KEY,
