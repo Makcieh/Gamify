@@ -1,12 +1,15 @@
+import { logAnimeEpisodes, saveAnime } from "./anime-tracking.js";
+import { setupAnimeTools } from "./anime-tools.js";
 import { setupBackupDialog } from "./backup-dialog.js";
 import { demoEntries } from "./demo.js";
-import { externalEntryId, normalizeTags, sections, tagKey, validateEntry } from "./entries.js";
+import { animeSeasons, externalEntryId, normalizeTags, releaseWeekdays, sections, tagKey, validateEntry } from "./entries.js";
 import { setupGamePicker } from "./game-picker.js";
 import { localDate, recordsGameActivity } from "./game-tracking.js";
 import { icon } from "./icons.js";
 import { importBatchSize, importedGames } from "./import-data.js";
 import { setupIntegrations } from "./integrations.js";
 import { listOptions, normalizeListOptions } from "./list-options.js";
+import { applyMalImport, prepareMalImport } from "./mal-import.js";
 import { applySteamSync, prepareSteamSync } from "./steam-sync.js";
 import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
 import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
@@ -25,6 +28,7 @@ const toastMessage = document.querySelector("#toast-message");
 const undoButton = document.querySelector("#toast-undo");
 const storageLabel = document.querySelector("#storage-label");
 const headerAdd = document.querySelector(".header-add");
+const airingResults = new Map();
 let entries = [];
 let mode;
 const savedListOptions = readListOptions();
@@ -40,6 +44,10 @@ for (const element of document.querySelectorAll("[data-icon]")) {
 }
 
 main.addEventListener("error", ({ target }) => {
+  if (target.matches("img.catalog-cover")) {
+    target.remove();
+    return;
+  }
   if (!target.matches("img.steam-cover")) return;
   const { steamFallback } = target.dataset;
   if (steamFallback) {
@@ -142,7 +150,7 @@ async function persist(id, value) {
     const options = { method };
     if (value) {
       options.headers = { "Content-Type": "application/json" };
-      options.body = JSON.stringify(value);
+      options.body = JSON.stringify(value.category === "anime" ? { ...value, watchDate: localDate(new Date()) } : value);
     }
     const stored = await request(id ? `/${encodeURIComponent(id)}` : "", options);
     const index = value ? -1 : entries.findIndex((entry) => entry.id === id);
@@ -158,7 +166,8 @@ async function persist(id, value) {
     const original = current.entries[index];
     const newId = externalEntryId(value?.external);
     if (!id && newId && current.entries.some((entry) => entry.id === newId)) throw new Error("This title is already in your library.");
-    const stored = value && { ...original, ...value, id: id || newId || crypto.randomUUID() };
+    const data = value?.category === "anime" ? saveAnime(original, value, new Date()) : value;
+    const stored = data && { ...original, ...data, id: id || newId || crypto.randomUUID() };
     if (stored && recordsGameActivity(original, stored)) stored.activityAt = new Date().toISOString();
     if (!value) deleted = { entry: original, index };
     return { ...current, entries: applyChange(current.entries, id, stored) };
@@ -230,6 +239,22 @@ async function confirmSteamSync(games, preview) {
   render();
 }
 
+async function confirmMalImport(records, preview) {
+  if (mode === "cloud") {
+    entries = (await api("/anime/import", jsonPost({ records, revision: preview.revision }))).entries;
+  } else {
+    await updateBrowserWorkspace((current) => {
+      if (JSON.stringify(current) !== JSON.stringify(preview)) {
+        const error = new Error("The watchlist changed. Review the updated MyAnimeList preview.");
+        error.status = 409;
+        throw error;
+      }
+      return { ...current, entries: applyMalImport(current.entries, prepareMalImport(records, current.entries)) };
+    });
+  }
+  render();
+}
+
 async function addAnime(item) {
   const { entry, error } = validateEntry(item);
   if (error) throw new Error(error);
@@ -250,7 +275,7 @@ function render() {
   }
   headerAdd.disabled = busy;
   main.innerHTML = query ? searchPage(entries, query)
-    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, savedListOptions[page], filtersExpanded);
+    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults);
 }
 
 async function initialize() {
@@ -314,10 +339,23 @@ function categoryFields(category, entry) {
     </div>`;
   }
   if (category === "anime") {
-    return `${status}<div class="form-grid">
+    const options = (choices, placeholder) => [["", placeholder], ...choices.map((choice) => [choice, choice])];
+    const flag = (label, name) => `<label class="anime-flag"><input name="${name}" type="checkbox"${entry?.[name] ? " checked" : ""}>${label}</label>`;
+    return `<div class="form-grid">${status}
+      ${field("Rating (1–10)", "rating", entry?.rating, 'type="number" min="1" max="10" step="1"')}
       ${field("Episodes watched", "watched", entry?.watched ?? 0, 'type="number" min="0" max="10000" required')}
       ${field("Total episodes", "total", entry?.total, 'type="number" min="1" max="10000" placeholder="Unknown"')}
-    </div>`;
+      ${field("Started on", "startDate", entry?.startDate, 'type="date"')}
+      ${field("Finished on", "finishDate", entry?.finishDate, 'type="date"')}
+      ${field("Last watched", "lastWatchedDate", entry?.lastWatchedDate, 'type="date"')}
+      ${field("Rewatch count", "rewatchCount", entry?.rewatchCount ?? 0, 'type="number" min="0" step="1" required')}
+      ${selectField("Season", "season", options(animeSeasons, "Unknown"), entry?.season)}
+      ${field("Year", "year", entry?.year, 'type="number" min="1900" max="9999" step="1"')}
+      ${field("Studio", "studio", entry?.studio, 'maxlength="100"')}
+      ${selectField("Release weekday", "releaseWeekday", options(releaseWeekdays, "Unknown"), entry?.releaseWeekday)}
+    </div>
+    ${field("Genres (comma-separated)", "genres", entry?.genres?.join(", "))}
+    <div class="form-grid">${flag("Favorite", "favorite")}${flag("Currently airing", "airing")}</div>`;
   }
   return `<div class="form-grid">${status}${field("Due date", "dueDate", entry?.dueDate, 'type="date"')}</div>
     ${field("Progress (%)", "progress", entry?.progress ?? 0, 'type="number" min="0" max="100" required')}
@@ -368,7 +406,7 @@ function openEditor(category, entry, trigger) {
     ${entry ? "" : selectField("Category", "category", Object.entries(sections).map(([name, details]) => [name, details.label]), category)}
     ${field("Title", "title", entry?.title, 'required maxlength="100" placeholder="Enter a title"')}
     <div id="category-fields" class="category-fields">${categoryFields(category, entry)}</div>
-    <label><span id="notes-label">${category === "games" ? "Notes or short review" : "Notes"}</span>
+    <label><span id="notes-label">${category === "projects" ? "Notes" : "Notes or short review"}</span>
       <textarea name="notes" rows="2" maxlength="2000" placeholder="Optional">${escapeHtml(entry?.notes)}</textarea></label>
     <div class="tag-field">
       <label for="tag-input">Tags</label>
@@ -395,7 +433,13 @@ function readForm() {
     rating: values.rating ? Number(values.rating) : null, startDate: values.startDate, finishDate: values.finishDate,
     replayCount: Number(values.replayCount),
   };
-  if (category === "anime") return { ...input, watched: Number(values.watched), total: values.total ? Number(values.total) : null };
+  if (category === "anime") return {
+    ...input, watched: Number(values.watched), total: values.total ? Number(values.total) : null,
+    rating: values.rating ? Number(values.rating) : null, favorite: values.favorite === "on", season: values.season,
+    year: values.year ? Number(values.year) : null, studio: values.studio, genres: values.genres.split(","),
+    rewatchCount: Number(values.rewatchCount), startDate: values.startDate, finishDate: values.finishDate,
+    lastWatchedDate: values.lastWatchedDate, airing: values.airing === "on", releaseWeekday: values.releaseWeekday,
+  };
   return { ...input, dueDate: values.dueDate, progress: Number(values.progress), nextAction: values.nextAction };
 }
 
@@ -482,7 +526,7 @@ form.addEventListener("keydown", (event) => {
 form.addEventListener("change", (event) => {
   if (event.target.name === "category") {
     fields.querySelector("#category-fields").innerHTML = categoryFields(event.target.value);
-    fields.querySelector("#notes-label").textContent = event.target.value === "games" ? "Notes or short review" : "Notes";
+    fields.querySelector("#notes-label").textContent = event.target.value === "projects" ? "Notes" : "Notes or short review";
     setFormError();
   }
 });
@@ -507,29 +551,71 @@ editor.addEventListener("close", () => {
   editing = null;
 });
 
-async function advance(entry, button) {
-  if (busy || !entry || entry.status === "completed" || (entry.total !== null && entry.watched >= entry.total)) return;
-  const watched = entry.watched + 1;
-  const status = entry.total === watched ? "completed" : "watching";
-  const { entry: value, error } = validateEntry({ ...entry, watched, status });
-  if (error) {
-    notify(error);
-    return;
+async function saveEpisodes(entry, change) {
+  const now = new Date();
+  const today = localDate(now);
+  let updated;
+  try {
+    if (mode === "cloud") {
+      updated = await api(`/anime/${encodeURIComponent(entry.id)}/progress`, jsonPost({ ...change, today }));
+      entries = applyChange(entries, entry.id, updated);
+    } else {
+      await updateBrowserWorkspace((current) => {
+        const latest = current.entries.find(({ id }) => id === entry.id);
+        if (latest?.category !== "anime") throw new Error("This show was removed from your watchlist.");
+        updated = logAnimeEpisodes(latest, change, now, today);
+        return { ...current, entries: applyChange(current.entries, entry.id, updated) };
+      });
+    }
+    if (entry.watched !== updated.watched) notify(updated.status === "completed" ? "Series completed" : "Episode progress saved");
+  } catch (error) {
+    if (error.status === 409 || error.status === 404) entries = (await getWorkspace()).entries;
+    throw error;
   }
+}
 
+async function stepEpisodes(entry, button) {
   busy = true;
   button.disabled = true;
+  const action = button.dataset.action;
   try {
-    await persist(entry.id, value);
-    notify(status === "completed" ? "Series completed" : "Episode logged");
-  } catch (failure) {
-    notify(failure.message);
+    await saveEpisodes(entry, { step: action === "advance" ? 1 : -1 });
+  } catch (error) {
+    notify(error.message);
   } finally {
     busy = false;
     render();
     const id = CSS.escape(entry.id);
-    const nextButton = main.querySelector(`[data-action="advance"][data-id="${id}"]`);
+    const next = main.querySelector(`[data-action="${action}"][data-id="${id}"]`);
+    const nextButton = next?.disabled ? main.querySelector(`[data-action="set-episodes"][data-id="${id}"]`) : next;
     (nextButton || main.querySelector(`.entry-name[data-id="${id}"]`) || main).focus();
+  }
+}
+
+async function checkAiring(entry, button) {
+  const episode = entry.watched + 1;
+  const id = String(Number(entry.external.id));
+  const state = { episode, message: "Checking Jikan…", pending: true };
+  airingResults.set(entry.id, state);
+  const status = document.getElementById(button.getAttribute("aria-describedby"));
+  const region = button.closest(".anime-airing");
+  status.textContent = state.message;
+  button.setAttribute("aria-disabled", "true");
+  try {
+    const { available } = await api(`/anime/catalog/${id}/episodes/${episode}`);
+    state.message = available ? "New episode available" : `Episode ${episode} isn’t listed as aired yet.`;
+    state.available = available;
+  } catch (error) {
+    state.message = error.message;
+  } finally {
+    state.pending = false;
+    // A list rerender may have replaced the card while the request was pending.
+    const current = document.getElementById(region.id);
+    if (current?.dataset.episode === String(episode)) {
+      current.querySelector("[role=status]").textContent = state.message;
+      current.classList.toggle("episode-available", Boolean(state.available));
+      current.querySelector("button").removeAttribute("aria-disabled");
+    }
   }
 }
 
@@ -550,9 +636,19 @@ async function sendToMyAnimeList() {
 }
 
 const integrations = setupIntegrations({
-  api, importGames, getWorkspace, confirmSteamSync, addAnime,
+  api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport,
   hasAnime: (id) => entries.some((entry) => entry.id === id),
   openManual: (trigger) => openEditor("anime", null, trigger),
+});
+const animeTools = setupAnimeTools({
+  getEntries: () => entries,
+  async saveEpisodes(entry, change) {
+    try {
+      await saveEpisodes(entry, change);
+    } finally {
+      render();
+    }
+  },
 });
 
 const openGamePicker = setupGamePicker({
@@ -665,6 +761,9 @@ document.addEventListener("click", async (event) => {
     case "pick-game":
       openGamePicker(button);
       break;
+    case "pick-anime":
+      animeTools.pick(button);
+      break;
     case "backup":
       openBackup(button);
       break;
@@ -684,7 +783,14 @@ document.addEventListener("click", async (event) => {
       if (editing && window.confirm(`Delete “${editing.title}”?`)) await submitChange(null);
       break;
     case "advance":
-      await advance(record, button);
+    case "rewind":
+      if (record?.category === "anime") await stepEpisodes(record, button);
+      break;
+    case "set-episodes":
+      if (record?.category === "anime") animeTools.episodes(record, button);
+      break;
+    case "check-airing":
+      if (record?.category === "anime" && button.getAttribute("aria-disabled") !== "true") await checkAiring(record, button);
       break;
     case "clear-search":
       search.value = "";

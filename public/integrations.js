@@ -1,10 +1,11 @@
 import { externalEntryId } from "./entries.js";
 import { icon } from "./icons.js";
 import { parsePlaynite } from "./import-data.js";
+import { prepareMalImport, readMalExport } from "./mal-import.js";
 import { prepareSteamSync } from "./steam-sync.js";
 import { escapeHtml } from "./views.js";
 
-export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addAnime, hasAnime, openManual }) {
+export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport, hasAnime, openManual }) {
   const dialog = document.querySelector("#integration");
   const title = document.querySelector("#integration-title");
   const content = document.querySelector("#integration-content");
@@ -13,6 +14,7 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
   let pending = false;
   let results = [];
   let steamPreview;
+  let malPreview;
 
   function showMessage(text = "", error = false) {
     message.hidden = !text;
@@ -124,23 +126,60 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
   }
 
   function accountContent({ configured, account }) {
+    const target = content.querySelector("#mal-connection");
     if (!configured) {
-      content.innerHTML = "<p>Set up MyAnimeList credentials and D1 on the Cloudflare Worker to connect your account.</p>";
+      target.innerHTML = "<p>Sending progress to MyAnimeList requires a connected account and Cloudflare D1.</p>";
     } else if (account) {
-      content.innerHTML = `<p>Connected as <strong>${escapeHtml(account)}</strong>.</p>
+      target.innerHTML = `<p>Connected as <strong>${escapeHtml(account)}</strong>.</p>
         <p>Open an anime added from the catalog to send its saved status and episode count.</p>
         <button type="button" class="button secondary" data-int-action="disconnect">Disconnect</button>`;
     } else {
-      content.innerHTML = `<p>Connect your MyAnimeList account to send saved watch progress from Gamify.</p>
+      target.innerHTML = `<p>Connect your MyAnimeList account to send saved watch progress from Gamify.</p>
         <button type="button" class="button primary" data-int-action="connect">Connect MyAnimeList</button>`;
     }
   }
 
   function account(source) {
-    show("MyAnimeList account", "", source);
+    malPreview = undefined;
+    show("MyAnimeList", `
+      <form id="mal-import" class="integration-block">
+        <h3>Import anime list</h3>
+        <p><a href="https://myanimelist.net/panel.php?go=export" target="_blank" rel="noopener noreferrer">Export your anime list from MyAnimeList</a>.</p>
+        <label class="file-label">Anime list export<input name="file" type="file" accept=".xml,.gz,application/xml,application/gzip" required></label>
+        <button class="button secondary" type="submit">Preview import</button>
+      </form>
+      <div class="steam-sync-review" id="mal-import-review" hidden></div>
+      <section class="integration-block">
+        <h3>Send progress to MyAnimeList</h3>
+        <div id="mal-connection"></div>
+      </section>`, source);
     return perform(async () => {
       accountContent(await api("/mal"));
     }, "Checking connection…");
+  }
+
+  function clearMalReview() {
+    malPreview = undefined;
+    const review = content.querySelector("#mal-import-review");
+    review.replaceChildren();
+    review.hidden = true;
+  }
+
+  function showMalReview(records, workspace) {
+    const { added, updated, unchanged, conflicts } = prepareMalImport(records, workspace.entries);
+    const review = content.querySelector("#mal-import-review");
+    const changed = added.length + updated.length;
+    malPreview = { records, workspace, added: added.length, updated: updated.length };
+    review.innerHTML = `
+      <p role="status"><strong>${added.length} new, ${updated.length} updated, ${unchanged} unchanged</strong></p>
+      <p>${changed ? "Existing shows keep their details. This import updates episodes watched and scores." : "There are no changes to save."}</p>
+      ${conflicts ? `<p>Gamify kept the episode count for ${conflicts} ${conflicts === 1 ? "show" : "shows"} where the exported progress exceeds the saved total.</p>` : ""}
+      <div class="steam-sync-actions">
+        <button class="button secondary" type="button" data-int-action="mal-cancel">Cancel</button>
+        <button class="button primary" type="button" data-int-action="mal-confirm"${changed ? "" : " disabled"}>Confirm import</button>
+      </div>`;
+    review.hidden = false;
+    review.querySelector(changed ? "[data-int-action=mal-confirm]" : "[data-int-action=mal-cancel]").focus();
   }
 
   async function importLibrary(records) {
@@ -178,6 +217,13 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
         ]);
         showSteamReview(games, workspace);
       }, "Checking your Steam library…");
+    } else if (event.target.id === "mal-import") {
+      const file = data.get("file");
+      void perform(async () => {
+        clearMalReview();
+        const [records, workspace] = await Promise.all([readMalExport(file), getWorkspace()]);
+        showMalReview(records, workspace);
+      }, "Reading your MyAnimeList export…");
     } else if (event.target.id === "playnite-import") {
       const file = data.get("file");
       void perform(async () => {
@@ -190,6 +236,9 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
 
   dialog.addEventListener("input", ({ target }) => {
     if (target.id === "steam-account") clearSteamReview();
+  });
+  dialog.addEventListener("change", ({ target }) => {
+    if (target.type === "file" && target.form?.id === "mal-import") clearMalReview();
   });
 
   dialog.addEventListener("click", (event) => {
@@ -227,6 +276,30 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
           showMessage(`Steam sync complete. ${added} added, ${updated} updated.`);
         }, "Saving Steam changes…").then(() => {
           if (!steamPreview && dialog.open) content.querySelector("#steam-import button").focus();
+        });
+        break;
+      case "mal-cancel":
+        clearMalReview();
+        showMessage();
+        content.querySelector("#mal-import button").focus();
+        break;
+      case "mal-confirm":
+        if (!malPreview) break;
+        void perform(async () => {
+          const { records, workspace, added, updated } = malPreview;
+          try {
+            await confirmMalImport(records, workspace);
+          } catch (error) {
+            if (error.status === 409) {
+              clearMalReview();
+              showMalReview(records, await getWorkspace());
+            }
+            throw error;
+          }
+          clearMalReview();
+          showMessage(`MyAnimeList import complete. ${added} added, ${updated} updated.`);
+        }, "Saving your anime list…").then(() => {
+          if (!malPreview && dialog.open) content.querySelector("#mal-import button").focus();
         });
         break;
       case "select-anime": {

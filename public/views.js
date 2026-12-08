@@ -1,4 +1,5 @@
 import { icon } from "./icons.js";
+import { isStaleAnime, staleAnimeDays } from "./anime-tracking.js";
 import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl, validDate } from "./entries.js";
 import { isStaleGame, staleGameDays } from "./game-tracking.js";
 import {
@@ -52,7 +53,7 @@ function artwork(entry) {
       && steamCoverUrl(appId, capsule.slice(prefix.length));
     return `${placeholder}<img class="steam-cover" src="${cover}"${fallback ? ` data-steam-fallback="${escapeHtml(fallback)}"` : ""} alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer">`;
   }
-  if (entry.external?.cover) return `<img class="catalog-cover" src="${escapeHtml(entry.external.cover)}" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer">`;
+  if (entry.external?.cover) return `${placeholder}<img class="catalog-cover" src="${escapeHtml(entry.external.cover)}" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer">`;
   return placeholder;
 }
 
@@ -105,20 +106,54 @@ function gameCard(entry) {
     </article>`;
 }
 
-function animeCard(entry) {
+function airingInfo(entry, canAdvance, state) {
+  if (!entry.airing) return "";
+  const watched = episodesWatched(entry);
+  const episode = watched + 1;
+  const entryId = escapeHtml(entry.id);
+  const checkable = entry.external?.source === "mal" && Number(entry.external.id) > 0 && canAdvance;
+  const result = state?.episode === episode ? state : undefined;
+  return `<div id="airing-${entryId}" class="anime-airing${result?.available ? " episode-available" : ""}" data-episode="${episode}">
+    <div class="anime-airing-label"><span>Airing${entry.releaseWeekday ? ` · ${escapeHtml(entry.releaseWeekday)}` : ""}</span>
+      ${checkable ? `<button type="button" class="button secondary episode-button" data-action="check-airing" data-id="${entryId}"
+        aria-label="Check for new episodes of ${escapeHtml(entry.title)}" aria-describedby="airing-result-${entryId}"${result?.pending ? ' aria-disabled="true"' : ""}>Check episodes</button>` : ""}</div>
+    ${checkable ? `<p id="airing-result-${entryId}" role="status">${escapeHtml(result?.message)}</p>` : ""}
+  </div>`;
+}
+
+function animeCard(entry, airingState, now) {
   const watched = episodesWatched(entry);
   const limit = entry.total === null ? 10000 : episodeTotal(entry);
-  const canAdvance = entry.status !== "completed" && watched !== null && limit !== null && watched < limit;
+  const validProgress = watched !== null && limit !== null && watched <= limit;
+  const canAdvance = validProgress && watched < limit;
+  const fields = [
+    entry.favorite ? "Favorite" : "", Number.isInteger(entry.rating) ? `Rating ${entry.rating}/10` : "",
+    [entry.season, entry.year].filter(Boolean).map(escapeHtml).join(" "), escapeHtml(entry.studio),
+    entry.rewatchCount > 0 ? `${number.format(entry.rewatchCount)} ${entry.rewatchCount === 1 ? "rewatch" : "rewatches"}` : "",
+    ...(entry.genres ?? []).map(escapeHtml),
+  ].filter(Boolean);
+  const dates = [["Started", entry.startDate], ["Finished", entry.finishDate], ["Last watched", entry.lastWatchedDate]]
+    .filter(([, date]) => validDate(date)).map(([label, date]) =>
+      `<span>${label} <time datetime="${date}">${trackingDate.format(new Date(date))}</time></span>`);
+  const id = escapeHtml(entry.id);
+  const title = escapeHtml(entry.title);
   return `
     <article class="media-card anime-card">
       ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
       <div class="media-body">
         <div class="media-top">${openButton(entry, escapeHtml(entry.title), "entry-name")}${statusPill(entry)}</div>
         ${episodesProgress(entry)}
-        <div class="media-meta"><span>${episodeCount(entry)}</span>
-          ${canAdvance ? `<button class="button secondary episode-button" type="button" data-action="advance" data-id="${escapeHtml(entry.id)}" aria-label="Log one episode for ${escapeHtml(entry.title)}">${icon("plus")} Episode</button>` : ""}
+        <div class="episode-controls">
+          ${validProgress ? `<button class="button secondary episode-button" type="button" data-action="rewind" data-id="${id}" aria-label="Remove one episode for ${title}"${watched > 0 ? "" : " disabled"}>−</button>` : ""}
+          <button class="button secondary episode-button" type="button" data-action="set-episodes" data-id="${id}" aria-label="Set episode progress for ${title}. ${episodeCount(entry)}">${episodeCount(entry)}</button>
+          ${validProgress ? `<button class="button secondary episode-button" type="button" data-action="advance" data-id="${id}" aria-label="Log one episode for ${title}"${canAdvance ? "" : " disabled"}>${icon("plus")} Episode</button>` : ""}
         </div>
+        ${fields.length ? `<div class="game-tracking">${fields.map((field) => `<span>${field}</span>`).join("")}</div>` : ""}
+        ${dates.length ? `<div class="game-tracking">${dates.join("")}</div>` : ""}
+        ${entry.notes ? `<p class="game-notes">${escapeHtml(entry.notes)}</p>` : ""}
         ${entryTags(entry)}
+        ${airingInfo(entry, canAdvance, airingState)}
+        ${isStaleAnime(entry, now) ? `<span class="game-stale">Inactive ${staleAnimeDays}+ days</span>` : ""}
       </div>
     </article>`;
 }
@@ -237,7 +272,7 @@ function listToolbar(category, entries, options, resultCount, expanded) {
     if (definition.multiple) {
       const checkboxes = choices.map(({ value, label }) =>
         `<label class="list-filter-choice"><input type="checkbox" data-list-filter="${key}" value="${escapeHtml(value)}"${selected.includes(value) ? " checked" : ""}><span>${escapeHtml(label)}</span></label>`);
-      return `<fieldset><legend>${definition.label}</legend><div class="list-filter-choices">${checkboxes.join("") || "<p>No platforms listed</p>"}</div></fieldset>`;
+      return `<fieldset><legend>${definition.label}</legend><div class="list-filter-choices">${checkboxes.join("") || "<p>No options yet</p>"}</div></fieldset>`;
     }
     return `<label class="list-filter-select">${definition.label}
       <span class="select-wrap"><select data-list-filter="${key}"><option value="">Any</option>
@@ -270,26 +305,30 @@ function listToolbar(category, entries, options, resultCount, expanded) {
     </div>`;
 }
 
-export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false) {
+export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false, airingResults) {
   const details = sections[category];
   const entries = allEntries.filter((entry) => entry.category === category);
   const options = [["all", "All entries"], ...Object.entries(details.statuses)];
   const preferences = normalizeListOptions(category, entries, savedOptions);
   const { status } = preferences;
-  const visible = sortAndFilterEntries(category, entries, preferences, new Date());
+  const now = new Date();
+  const visible = sortAndFilterEntries(category, entries, preferences, now);
   let content = entries.length
     ? emptyState("No entries match these filters", details.icon, '<button class="button secondary" type="button" data-clear-list-filters>Clear filters</button>')
     : emptyCategory(category);
   if (visible.length) {
     content = category === "projects" ? `<div class="project-list">${visible.map((entry) => projectRow(entry)).join("")}</div>`
-      : `<div class="media-grid">${visible.map(category === "anime" ? animeCard : gameCard).join("")}</div>`;
+      : `<div class="media-grid">${visible.map((entry) => category === "anime" ? animeCard(entry, airingResults?.get(entry.id), now) : gameCard(entry)).join("")}</div>`;
   }
   const integration = {
     games: ["import-games", "Import games"],
     anime: ["mal-account", "MyAnimeList"],
   }[category];
   const integrationButton = integration ? `<button type="button" class="button secondary" data-action="${integration[0]}">${integration[1]}</button>` : "";
-  const picker = category === "games" ? '<button type="button" class="button secondary" data-action="pick-game">Pick my next game</button>' : "";
+  const picker = {
+    games: '<button type="button" class="button secondary" data-action="pick-game">Pick my next game</button>',
+    anime: '<button type="button" class="button secondary" data-action="pick-anime">Pick something to watch</button>',
+  }[category] || "";
   return `
     <div class="page-heading category-heading"><div><h1>${details.label}</h1><p>${pageCopy[category]}</p></div><div class="category-actions">
       ${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}

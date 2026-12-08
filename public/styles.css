@@ -142,7 +142,7 @@ h1, h2, p { margin: 0; }
 .media-cover:focus-visible { z-index: 1; outline-offset: -3px; }
 .media-cover img, .watch-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .media-cover .catalog-cover, .watch-cover .catalog-cover { object-position: center 32%; }
-.media-cover .steam-cover { position: absolute; inset: 0; }
+.media-cover .steam-cover, .media-cover .catalog-cover, .watch-cover .catalog-cover { position: absolute; inset: 0; }
 .media-cover img { transition: transform .22s ease; }
 .media-cover:hover img { transform: scale(1.035); }
 .cover-edit { display: grid; position: absolute; right: 9px; bottom: 9px; place-items: center; width: 32px; height: 32px; color: #e4e6fc; background: #131625db; border: 1px solid #cfd5fa45; border-radius: 8px; opacity: 0; }
@@ -162,7 +162,7 @@ h1, h2, p { margin: 0; }
 .game-stale { justify-self: start; padding: 3px 7px; border-radius: 6px; background: #443222; color: #f3c990; font-size: 11px; font-weight: 620; }
 .status-pill { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 5px; align-self: center; padding: 4px 7px; border-radius: 999px; color: #c2c7d9; background: #2c3040; font-size: 11px; font-weight: 620; line-height: 1; white-space: nowrap; }
 .status-pill i { width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
-.status-playing, .status-replaying, .status-watching, .status-in_progress { color: #b4beff; background: #2b3158; }
+.status-playing, .status-replaying, .status-watching, .status-rewatching, .status-in_progress { color: #b4beff; background: #2b3158; }
 .status-wishlist { color: #d9c2fb; background: #3c3152; }
 .status-completed { color: #97e4bc; background: #213c36; }
 .status-paused, .status-blocked { color: #f3c990; background: #443222; }
@@ -178,7 +178,7 @@ h1, h2, p { margin: 0; }
 .summary-body > * + * { border-top: 1px solid var(--line); }
 .watch-row, .project-row, .search-row { display: grid; align-items: center; gap: 11px; min-height: 64px; }
 .watch-row { grid-template-columns: 52px minmax(0, 1fr) 31px; }
-.watch-cover { width: 52px; height: 39px; border-radius: 6px; overflow: hidden; }
+.watch-cover { position: relative; width: 52px; height: 39px; border-radius: 6px; overflow: hidden; }
 .watch-cover .art-placeholder svg { width: 19px; height: 19px; }
 .watch-text { display: grid; justify-items: start; gap: 4px; padding: 7px 0; }
 .watch-text > p, .project-text > p, .search-row p { color: var(--muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -203,6 +203,14 @@ progress::-moz-progress-bar { border-radius: 10px; background: #8793fc; }
 .anime-card .media-body > progress { margin: 3px 0; }
 .episode-button { min-height: 30px; padding: 0 8px; font-size: 12px; }
 .episode-button svg { width: 14px; height: 14px; }
+.episode-controls, .anime-airing-label { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.episode-controls .button { min-height: 34px; }
+.episode-controls .button:disabled { cursor: default; }
+.episode-controls [data-action=rewind] { min-width: 34px; font-size: 16px; }
+.anime-airing { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.anime-airing [role=status]:empty { display: none; }
+.anime-airing.episode-available [role=status] { color: #8ee7c0; font-weight: 620; }
+.anime-airing button[aria-disabled=true] { opacity: .65; cursor: wait; }
 
 .filters { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 17px; }
 .filter { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); min-height: 36px; font-weight: 620; }
@@ -256,6 +264,8 @@ button.entry-tag { cursor: pointer; min-height: 28px; }
 #backup-actions:has(#backup-confirm[hidden]) { display: none; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .form-grid > * { min-width: 0; }
+.dialog-fields .anime-flag { display: flex; align-items: center; gap: 8px; }
+.dialog-fields .anime-flag input { width: 16px; min-height: 16px; accent-color: var(--accent); }
 .select-wrap { position: relative; }
 .select-wrap select { appearance: none; padding-right: 26px; }
 .select-wrap > svg { position: absolute; top: 11px; right: 9px; width: 16px; height: 16px; pointer-events: none; }
@@ -271,6 +281,8 @@ button.entry-tag { cursor: pointer; min-height: 28px; }
 .integration-block { display: grid; gap: 9px; }
 .integration-block + .integration-block { padding-top: 14px; border-top: 1px solid var(--line); }
 .integration-block h3 { margin: 0; font-size: 16px; }
+.integration-block a { color: #c2c8ff; text-decoration: underline; }
+#mal-connection { display: grid; justify-items: start; gap: 8px; }
 .integration-search { display: grid; gap: 7px; }
 .integration-search > label, .file-label { font-weight: 620; }
 .integration-search > div { display: flex; align-items: center; gap: 7px; }

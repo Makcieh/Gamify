@@ -1,4 +1,4 @@
-import { sections, validDate } from "./entries.js";
+import { animeSeasons, sections, tagKey, validDate } from "./entries.js";
 
 const alphabetical = new Intl.Collator(undefined, { sensitivity: "base" });
 const hoursRanges = [
@@ -109,6 +109,24 @@ function platforms(entries) {
     .sort((a, b) => alphabetical.compare(a.label, b.label));
 }
 
+function animeValues(entries, values) {
+  const choices = new Map();
+  for (const entry of entries) {
+    for (const label of values(entry)) {
+      if (nonemptyText(label) && !choices.has(tagKey(label))) choices.set(tagKey(label), label);
+    }
+  }
+  return [...choices].map(([value, label]) => ({ value, label }))
+    .sort((a, b) => alphabetical.compare(a.label, b.label));
+}
+
+function animeTextFilter(label, values) {
+  return {
+    label, multiple: true, choices: (entries) => animeValues(entries, values),
+    matches: (entry, selected) => values(entry).some((value) => nonemptyText(value) && selected.includes(tagKey(value))),
+  };
+}
+
 export const listOptions = {
   games: {
     defaultSort: "added",
@@ -138,6 +156,16 @@ export const listOptions = {
       remaining: { label: "Episodes remaining", direction: "asc", value: episodesRemaining },
       total: { label: "Total episodes", direction: "asc", value: episodeTotal },
       status: { label: "Status", direction: "asc", value: (entry) => statusLabel("anime", entry.status) },
+      rating: { label: "Rating", direction: "desc", value: (entry) => Number.isInteger(entry.rating) ? entry.rating : null },
+      updated: { label: "Last updated", direction: "desc", value: (entry) => {
+        const time = Date.parse(entry.updatedAt);
+        return Number.isFinite(time) ? time : null;
+      } },
+      genre: { label: "Genre", direction: "asc", value: (entry) => nonemptyText(entry.genres?.slice().sort(alphabetical.compare)[0]) },
+      season: { label: "Season", direction: "desc", value: (entry) => {
+        const order = animeSeasons.indexOf(entry.season);
+        return Number.isInteger(entry.year) && order >= 0 ? entry.year * 4 + order : null;
+      } },
     },
     filters: {
       progress: {
@@ -147,6 +175,13 @@ export const listOptions = {
       episodes: {
         label: "Total episodes", choices: () => episodeRanges,
         matches: (entry, selected) => matchesRange(episodeTotal(entry), selected, episodeRanges),
+      },
+      tags: animeTextFilter("Tags", (entry) => entry.tags ?? []),
+      genres: animeTextFilter("Genres", (entry) => entry.genres ?? []),
+      seasons: animeTextFilter("Season", (entry) => [entry.season]),
+      favorite: {
+        label: "Favorites", choices: () => [{ value: "only", label: "Favorites only" }],
+        matches: (entry) => entry.favorite === true,
       },
     },
   },

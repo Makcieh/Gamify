@@ -24,6 +24,14 @@ Playing and Paused games show an inactivity indicator after more than 60 days of
 
 Existing D1 workspaces should apply migration `0005_game_tracking.sql` before deploying the tracking update.
 
+## Track anime
+
+Use **−** or **+ Episode** on a watchlist card, or select the episode count to enter an exact value. Logging the first episode of a planned show starts it. Logging the last known episode completes it. Edit a show to manage its rating, notes, dates, favorite flag, season, studio, genres, and rewatch count.
+
+Use **Pick something to watch** to draw from **Plan to watch**, with an optional limit of 12 episodes. The watchlist remembers your sort and filters. Watching and On hold shows display an inactivity badge after 30 days when dated activity is available.
+
+For catalog shows marked **Currently airing**, select **Check episodes** to see whether Jikan lists the next episode as aired. Release weekdays are informational. Episode availability depends on the catalog and can lag behind a broadcast. Apply `0006_anime_tracking.sql` before deploying to an existing D1 workspace.
+
 ## Import games and anime
 
 ### Steam
@@ -46,11 +54,15 @@ In Playnite’s **Library Exporter Advanced** add-on, use English column headers
 
 ### Anime catalog
 
-Open **Anime Watchlist → Add a show** and search by title. Select a result to fill in the poster and episode count and add it as **Plan to watch**. A show whose total is unknown can still be added. Catalog search uses Tenrai and needs no account or API key. **Enter manually** opens the regular form. [Tenrai API](https://api.tenrai.org/documentation)
+Open **Anime Watchlist → Add a show** and search by title. Select a result to add it to **Plan to watch** with its poster, episode count, genres, season, year, studio, and airing information when available. Catalog search uses Jikan with Tenrai as a fallback and needs no account or API key. **Enter manually** opens the regular form. [Jikan API](https://docs.api.jikan.moe/)
+
+### MyAnimeList import
+
+Download your anime list from [MyAnimeList export](https://myanimelist.net/panel.php?go=export). In Gamify, open **Anime Watchlist → MyAnimeList**, choose the `.xml.gz` or unzipped `.xml` file, and select **Preview import**. Review the counts before confirming. Matching shows update only episodes watched and score. An unrated item keeps its saved rating, and watched counts beyond a show's saved total are skipped. This works with browser storage or D1 without connecting a MyAnimeList account.
 
 ### MyAnimeList account
 
-MyAnimeList connectivity uses the Worker and D1. Apply the migrations below and enable Cloudflare Access before adding provider credentials. Register a MyAnimeList **Web** application with the exact redirect URI `https://YOUR_WORKER_HOST/api/mal/callback`. Configure `MAL_CLIENT_ID` and `MAL_REDIRECT_URI` as Worker variables and `MAL_CLIENT_SECRET` as a Worker secret. For a locally registered redirect, run Wrangler with D1 and put the matching settings in `.dev.vars`. [MyAnimeList application registration](https://myanimelist.net/apiconfig)
+Sending progress to MyAnimeList uses the Worker and D1. Apply the migrations below and enable Cloudflare Access before adding provider credentials. Register a MyAnimeList **Web** application with the exact redirect URI `https://YOUR_WORKER_HOST/api/mal/callback`. Configure `MAL_CLIENT_ID` and `MAL_REDIRECT_URI` as Worker variables and `MAL_CLIENT_SECRET` as a Worker secret. For a locally registered redirect, run Wrangler with D1 and put the matching settings in `.dev.vars`. [MyAnimeList application registration](https://myanimelist.net/apiconfig)
 
 Under **Anime Watchlist → MyAnimeList**, choose **Connect MyAnimeList**. Open an anime added from the catalog and choose **Send saved progress to MyAnimeList** to add or update its status and watched episode count on that account. This sends the saved progress for one show at a time.
 

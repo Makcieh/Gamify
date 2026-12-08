@@ -1,15 +1,19 @@
 import { json, RequestError } from "./http.js";
-import { steamCoverUrl, validateEntry } from "../public/entries.js";
+import { animeSeasons, releaseWeekdays, steamCoverUrl, validateEntry } from "../public/entries.js";
+
+const jikanApi = "https://api.jikan.moe/v4";
+const tenraiApi = "https://api.tenrai.org/v1";
 
 const timeout = () => AbortSignal.timeout(10000);
 
-async function providerJson(url, label, { accessDeniedMessage, ...options } = {}) {
+async function providerJson(url, label, { accessDeniedMessage, allowMissing, ...options } = {}) {
   let response;
   try {
     response = await fetch(url, { ...options, signal: timeout(), redirect: "error" });
   } catch {
     throw new RequestError(502, `${label} could not be reached. Try again in a moment.`);
   }
+  if (allowMissing && response.status === 404) return null;
   if (response.status === 429) throw new RequestError(429, `${label} is rate limiting requests. Try again shortly.`);
   if (accessDeniedMessage && (response.status === 401 || response.status === 403)) {
     throw new RequestError(502, accessDeniedMessage);
@@ -25,22 +29,52 @@ async function providerJson(url, label, { accessDeniedMessage, ...options } = {}
 export async function animeSearch(url) {
   const query = url.searchParams.get("q")?.trim() || "";
   if (query.length < 2 || query.length > 100) throw new RequestError(400, "Enter an anime title between 2 and 100 characters.");
-  const endpoint = new URL("https://api.tenrai.org/v1/anime");
-  endpoint.search = new URLSearchParams({ q: query, limit: "10", sfw: "true" });
-  const { data } = await providerJson(endpoint, "Tenrai");
-  if (!Array.isArray(data)) throw new RequestError(502, "Tenrai returned an unreadable catalog.");
+  const params = new URLSearchParams({ q: query, limit: "10", sfw: "true" });
+  let catalog;
+  try {
+    catalog = await providerJson(`${jikanApi}/anime?${params}`, "Jikan");
+    if (!Array.isArray(catalog?.data)) throw new RequestError(502, "Jikan returned an unreadable catalog.");
+  } catch (error) {
+    if (error.status !== 502) throw error;
+    try {
+      catalog = await providerJson(`${tenraiApi}/anime?${params}`, "Tenrai");
+      if (!Array.isArray(catalog?.data)) throw error;
+    } catch (fallback) {
+      throw fallback.status === 429 ? fallback : error;
+    }
+  }
 
   const anime = [];
-  for (const item of data) {
+  for (const item of catalog.data) {
+    if (!Number.isSafeInteger(item?.mal_id) || item.mal_id <= 0) continue;
+    const title = [item.title_english, item.title].find((value) => typeof value === "string" && value.trim());
     const episodes = Number.isInteger(item?.episodes) && item.episodes > 0 && item.episodes <= 10000 ? item.episodes : null;
+    const year = item.year ?? item.aired?.prop?.from?.year;
+    const season = animeSeasons.find((name) => name.toLowerCase() === item.season) || "";
+    const releaseWeekday = releaseWeekdays.find((name) => `${name}s` === item.broadcast?.day) || "";
+    const names = (items) => Array.isArray(items)
+      ? items.map((item) => item?.name).filter((name) => typeof name === "string" && name.trim()) : [];
+    const cover = [item.images?.webp?.image_url, item.images?.jpg?.image_url]
+      .find((value) => typeof value === "string"
+        && /^https:\/\/cdn\.myanimelist\.net\/images\/anime\/[a-z0-9_/.-]+\.(?:jpg|jpeg|webp|png)$/i.test(value));
     const { entry } = validateEntry({
       category: "anime", status: "planned", watched: 0, total: episodes,
-      title: (item?.title_english || item?.title)?.slice(0, 100),
-      external: { source: "mal", id: String(item?.mal_id), cover: item?.images?.webp?.image_url || item?.images?.jpg?.image_url },
+      title: title?.trim().slice(0, 100),
+      season, year: Number.isInteger(year) && year >= 1900 && year <= 9999 ? year : null,
+      studio: names(item.studios).join(", ").slice(0, 100),
+      genres: names(item.genres).slice(0, 20).map((name) => name.trim().slice(0, 40)),
+      airing: item.airing === true, releaseWeekday,
+      external: { source: "mal", id: String(item.mal_id), cover },
     });
-    if (entry) anime.push({ ...entry, year: item.year || item.aired?.prop?.from?.year, format: item.type });
+    if (entry) anime.push({ ...entry, format: typeof item.type === "string" ? item.type : "" });
   }
   return json({ anime });
+}
+
+export async function animeEpisode(id, episode) {
+  const { data } = await providerJson(`${jikanApi}/anime/${id}/episodes/${episode}`, "Jikan", { allowMissing: true }) || {};
+  const aired = Date.parse(data?.aired);
+  return json({ available: Number.isFinite(aired) && aired <= Date.now() });
 }
 
 const steamApi = "https://api.steampowered.com";

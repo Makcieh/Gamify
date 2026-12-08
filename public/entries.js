@@ -6,7 +6,7 @@ export const sections = {
   },
   anime: {
     label: "Anime Watchlist", singular: "anime", icon: "play",
-    statuses: { watching: "Watching", planned: "Plan to watch", completed: "Completed", paused: "On hold" },
+    statuses: { watching: "Watching", rewatching: "Rewatching", planned: "Plan to watch", completed: "Completed", paused: "On hold" },
     defaultStatus: "planned",
   },
   projects: {
@@ -18,6 +18,12 @@ export const sections = {
 
 export const artNames = new Set(["astral", "ember", "neon", "skybound", "midnight"]);
 export const gameTrackingDefaults = { rating: null, startDate: "", finishDate: "", replayCount: 0 };
+export const animeSeasons = ["Winter", "Spring", "Summer", "Fall"];
+export const releaseWeekdays = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export const animeTrackingDefaults = {
+  rating: null, favorite: false, season: "", year: null, studio: "", genres: [], rewatchCount: 0,
+  startDate: "", finishDate: "", lastWatchedDate: "", airing: false, releaseWeekday: "",
+};
 export const steamArtBase = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/";
 const steamAppIdPattern = /^\d{1,10}$/;
 
@@ -135,7 +141,36 @@ export function validateEntry(input) {
     if (total !== null && (!Number.isInteger(total) || total < 1 || total > 10000 || total < watched)) {
       return { error: "Total episodes must be at least the number watched." };
     }
-    return { entry: { ...entry, watched, total } };
+    const {
+      rating = null, favorite = false, season = "", year = null, rewatchCount = 0,
+      startDate = "", finishDate = "", lastWatchedDate = "", airing = false, releaseWeekday = "", updatedAt,
+    } = input;
+    const studio = typeof input.studio === "string" ? input.studio.trim() : "";
+    if (rating !== null && (!Number.isInteger(rating) || rating < 1 || rating > 10)) {
+      return { error: "Enter a rating from 1 to 10 or leave it blank." };
+    }
+    if (typeof favorite !== "boolean" || typeof airing !== "boolean") return { error: "Choose valid anime flags." };
+    if ((season !== "" && !animeSeasons.includes(season))
+      || (year !== null && (!Number.isInteger(year) || year < 1900 || year > 9999))) {
+      return { error: "Choose a valid season and year." };
+    }
+    if (studio.length > 100) return { error: "Keep studio names under 101 characters." };
+    if (!Number.isSafeInteger(rewatchCount) || rewatchCount < 0) return { error: "Enter a non-negative whole number of rewatches." };
+    if ([startDate, finishDate, lastWatchedDate].some((date) => date !== "" && (typeof date !== "string" || !validDate(date)))) {
+      return { error: "Enter valid start, finish, and last watched dates." };
+    }
+    if (releaseWeekday !== "" && !releaseWeekdays.includes(releaseWeekday)) return { error: "Choose a valid release weekday." };
+    if (validTimestamp(updatedAt)) entry.updatedAt = updatedAt;
+    let genres;
+    try {
+      genres = normalizeTags(input.genres);
+    } catch (failure) {
+      return { error: failure.message.replaceAll("tag", "genre").replaceAll("Tag", "Genre") };
+    }
+    return { entry: {
+      ...entry, watched, total, rating, favorite, season, year, studio, genres, rewatchCount,
+      startDate, finishDate, lastWatchedDate, airing, releaseWeekday,
+    } };
   }
 
   const { dueDate, progress } = input;

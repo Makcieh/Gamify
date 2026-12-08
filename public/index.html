@@ -118,6 +118,35 @@
         <button class="button primary" type="button" id="picker-start">Start playing</button>
       </div>
     </dialog>
+    <dialog id="anime-tools" aria-labelledby="anime-tool-title">
+      <div class="dialog-header">
+        <h2 id="anime-tool-title"></h2>
+        <button class="icon-button" type="button" id="anime-tool-close" aria-label="Close"><span data-icon="x"></span></button>
+      </div>
+      <form id="anime-episodes-form" hidden>
+        <div class="dialog-fields">
+          <p id="anime-episode-name"></p>
+          <label>Episodes watched<input name="watched" type="number" min="0" step="1" required></label>
+        </div>
+        <p id="anime-episode-error" class="form-error" role="alert" hidden></p>
+        <div class="dialog-actions"><button type="submit" class="button primary">Save progress</button></div>
+      </form>
+      <section id="anime-picker" hidden>
+        <div class="dialog-fields">
+          <label>Series length<select id="anime-picker-length">
+            <option value="">Any length</option>
+            <option value="short">Short (12 episodes or fewer)</option>
+          </select></label>
+          <div class="picker-result" role="status" aria-atomic="true">
+            <h3 id="anime-picker-title"></h3>
+            <p id="anime-picker-details" hidden></p>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" class="button secondary" id="anime-picker-roll">Roll again</button>
+        </div>
+      </section>
+    </dialog>
     <div id="toast" class="toast" hidden>
       <span id="toast-message" role="status"></span>
       <button class="button secondary" type="button" id="toast-undo" hidden>Undo</button>

@@ -133,12 +133,14 @@ async function sendEntry(request, env, session) {
   const row = await env.DB.prepare("SELECT data FROM entries WHERE id = ?").bind(id).first();
   if (!row) throw new RequestError(404, "Save this anime to Gamify before sending it.");
   const entry = JSON.parse(row.data);
-  const statuses = { planned: "plan_to_watch", watching: "watching", paused: "on_hold", completed: "completed" };
+  const statuses = { planned: "plan_to_watch", watching: "watching", paused: "on_hold", completed: "completed", rewatching: "completed" };
   if (!Object.hasOwn(statuses, entry.status)) throw new RequestError(422, "This anime has an unsupported status.");
   const access = await accessToken(env, session);
+  const body = new URLSearchParams({ status: statuses[entry.status], num_watched_episodes: String(entry.watched) });
+  if (entry.status === "rewatching") body.set("is_rewatching", "true");
   const response = await malFetch(`https://api.myanimelist.net/v2/anime/${id.slice(4)}/my_list_status`, {
     method: "PATCH", headers: { Authorization: `Bearer ${access}` },
-    body: new URLSearchParams({ status: statuses[entry.status], num_watched_episodes: String(entry.watched) }),
+    body,
   });
   if (response.status === 401) throw new RequestError(401, "Reconnect MyAnimeList to continue.");
   if (!response.ok) throw new RequestError(502, "MyAnimeList could not save this anime. Check your episode count and try again.");

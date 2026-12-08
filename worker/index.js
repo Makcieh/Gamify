@@ -1,7 +1,9 @@
-import { externalEntryId, validateEntry } from "../public/entries.js";
+import { saveAnime } from "../public/anime-tracking.js";
+import { externalEntryId, validDate, validateEntry } from "../public/entries.js";
 import { recordsGameActivity } from "../public/game-tracking.js";
 import { importBatchSize, importedGames } from "../public/import-data.js";
-import { animeSearch, steamLibrary } from "./catalogs.js";
+import { editAnime, importMal, updateEpisodes } from "./anime.js";
+import { animeEpisode, animeSearch, steamLibrary } from "./catalogs.js";
 import { startGame, updateGame } from "./games.js";
 import { json, readJson, RequestError } from "./http.js";
 import { malRoute } from "./mal.js";
@@ -24,10 +26,11 @@ async function entriesRoute(request, env, id) {
   const updating = request.method === "PATCH" && id;
   if (!creating && !updating) throw new RequestError(405, "This method is unavailable.");
   const input = await readJson(request);
-  const { entry, error } = validateEntry(input);
+  let { entry, error } = validateEntry(input);
   if (error) throw new RequestError(400, error);
 
   if (creating) {
+    if (entry.category === "anime") entry = saveAnime(null, input, new Date(), validDate(input.watchDate) ? input.watchDate : undefined);
     const entryId = externalEntryId(entry.external) || crypto.randomUUID();
     if (!entry.activityAt && recordsGameActivity(null, entry)) entry.activityAt = new Date().toISOString();
     const { meta } = await env.DB.prepare("INSERT INTO entries (id, data) VALUES (?, ?) ON CONFLICT(id) DO NOTHING")
@@ -37,6 +40,7 @@ async function entriesRoute(request, env, id) {
   }
 
   if (entry.category === "games") return await updateGame(env.DB, id, input, entry);
+  if (entry.category === "anime") return await editAnime(env.DB, id, input);
   const row = await env.DB.prepare(
     "UPDATE entries SET data = json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data",
   ).bind(JSON.stringify(entry), id, entry.category).first();
@@ -80,6 +84,17 @@ export default {
         return await startGame(request, env.DB, game[1]);
       }
       if (url.pathname === "/api/anime/search" && method === "GET") return await animeSearch(url);
+      const catalogEpisode = /^\/api\/anime\/catalog\/([1-9]\d{0,9})\/episodes\/([1-9]\d{0,4})$/.exec(url.pathname);
+      if (catalogEpisode && method === "GET") return await animeEpisode(catalogEpisode[1], catalogEpisode[2]);
+      const anime = /^\/api\/anime\/([a-z0-9-]{1,64})\/progress$/.exec(url.pathname);
+      if (anime && method === "POST") {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        return await updateEpisodes(request, env.DB, anime[1]);
+      }
+      if (url.pathname === "/api/anime/import" && method === "POST") {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        return await importMal(request, env.DB);
+      }
       if (url.pathname === "/api/steam" && method === "POST") {
         const body = request.headers.has("Content-Type") ? await readJson(request, 1000) : undefined;
         return await steamLibrary(env, body?.account);

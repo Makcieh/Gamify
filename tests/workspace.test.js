@@ -3,19 +3,20 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { convertV4MiniflareOptions, Miniflare } from "miniflare";
 import { demoEntries } from "../public/demo.js";
-import { gameTrackingDefaults } from "../public/entries.js";
+import { animeTrackingDefaults, gameTrackingDefaults } from "../public/entries.js";
 import { migrateWorkspace, prepareBackupImport, schemaVersion, validateBackup } from "../public/workspace-data.js";
 import worker from "../worker/index.js";
 
 const [game, , , anime, , project] = demoEntries;
 const migratedGame = { ...gameTrackingDefaults, ...game };
+const migratedAnime = { ...animeTrackingDefaults, ...anime };
 const savedList = { id: "short-backlog", name: "Short backlog", filters: { status: "backlog" }, sort: "title" };
 
 test("legacy migration retains entries, artwork, progress and notes", () => {
   const legacy = [game, anime, project];
   const workspace = migrateWorkspace(legacy);
   assert.equal(workspace.schemaVersion, schemaVersion);
-  assert.deepEqual(workspace.entries, [migratedGame, anime, project].map((entry) => ({ ...entry, tags: [] })));
+  assert.deepEqual(workspace.entries, [migratedGame, migratedAnime, project].map((entry) => ({ ...entry, tags: [] })));
   assert.deepEqual(workspace.savedLists, []);
   assert.deepEqual(migrateWorkspace(workspace), workspace);
   assert.throws(() => migrateWorkspace({ ...workspace, schemaVersion: schemaVersion + 1 }), /unsupported/);
@@ -43,7 +44,7 @@ test("merge keeps existing entries and lists when IDs match", () => {
     savedLists: [{ ...savedList, name: "Other name" }, { ...savedList, id: "second-list" }],
   });
   const merged = prepareBackupImport(current, backup, "merge");
-  assert.deepEqual(merged.entries, [{ ...anime, tags: [] }, { ...migratedGame, tags: [] }]);
+  assert.deepEqual(merged.entries, [{ ...migratedAnime, tags: [] }, { ...migratedGame, tags: [] }]);
   assert.deepEqual(merged.savedLists, [savedList, { ...savedList, id: "second-list" }]);
   assert.deepEqual(prepareBackupImport(current, backup, "replace"), backup);
 });
