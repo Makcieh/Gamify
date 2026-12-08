@@ -1,9 +1,10 @@
+import { isPolicyPage, workspacePage } from "./account-flow.js";
 import { setupAccounts } from "./accounts.js";
 import { recordGameHours, steamMonthFormatter } from "./activity-history.js";
 import { logAnimeEpisodes, saveAnime } from "./anime-tracking.js";
 import { setupAnimeTools } from "./anime-tools.js";
 import { setupBackupDialog } from "./backup-dialog.js";
-import { createCloudWorkspace } from "./cloud-repository.js";
+import { createCloudWorkspace, removeCloudWorkspace } from "./cloud-repository.js";
 import { setupCloudSyncUi } from "./cloud-sync-ui.js";
 import { sameValue } from "./cloud-workspace.js";
 import { animeSeasons, externalEntryId, normalizeTags, releaseWeekdays, saveProject, sections, tagKey, validateEntry } from "./entries.js";
@@ -79,7 +80,11 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
 
 function currentPage() {
   const page = location.hash.slice(1);
-  return Object.hasOwn(sections, page) || page === "account" || page === "settings" ? page : "dashboard";
+  return page === "account" || page === "settings" || isPolicyPage(page) ? page : workspacePage(location.hash);
+}
+
+function isWorkspacePage(page = currentPage()) {
+  return workspacePage(`#${page}`, null) !== null;
 }
 
 function readListOptions() {
@@ -125,8 +130,8 @@ async function api(path, options) {
     headers.set("Authorization", `Bearer ${token}`);
   }
   const response = await fetch(`/api${path}`, { ...options, headers, redirect: authenticated ? "manual" : "follow" });
-  if (authenticated && generation !== scope) throw new Error("The active workspace changed.");
   if (response.status === 204) return;
+  if (authenticated && generation !== scope) throw new Error("The active workspace changed.");
   if (response.redirected || response.type === "opaqueredirect") {
     throw new Error("Your session may have expired. Reload Gamify to sign in again.");
   }
@@ -306,8 +311,8 @@ async function addAnime(item) {
 
 function render() {
   const page = currentPage();
-  const accountPage = page === "account" || page === "settings";
-  if (!mode && !accountPage) return;
+  const workspaceRoute = isWorkspacePage(page);
+  if (!mode && workspaceRoute) return;
   const query = search.value.trim();
   const toolbar = main.querySelector("[data-list-tools]");
   const filtersExpanded = toolbar?.dataset.listTools === page
@@ -316,9 +321,14 @@ function render() {
     if (!query && link.dataset.nav === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  headerAdd.disabled = busy || accountPage || !mode;
-  search.disabled = accountPage;
-  if (accountPage) {
+  for (const link of document.querySelectorAll("[data-policy]")) {
+    if (link.dataset.policy === page) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  headerAdd.disabled = busy || !workspaceRoute || !mode;
+  search.disabled = !workspaceRoute;
+  if (!workspaceRoute) {
+    if (isPolicyPage(page)) main.setAttribute("aria-busy", "false");
     main.innerHTML = accounts.view(page);
     return;
   }
@@ -337,6 +347,16 @@ function render() {
 
 let activeAccount;
 
+async function getLegacyWorkspace() {
+  if (!activeAccount?.legacyWorkspace) return;
+  try {
+    const data = await request();
+    if (data.mode === "cloud") return data;
+  } catch (error) {
+    if (error.status !== 403) throw error;
+  }
+}
+
 async function initialize() {
   if (cloudWorkspace) {
     await cloudWorkspace.sync(true);
@@ -347,23 +367,16 @@ async function initialize() {
   headerAdd.disabled = true;
   try {
     if (activeAccount) {
-      if (activeAccount.legacyWorkspace) {
-        let data;
-        try {
-          data = await request();
-        } catch (error) {
-          if (error.status !== 403) throw error;
-        }
-        if (generation !== scope) return;
-        if (data?.mode === "cloud") {
-          entries = data.entries;
-          mode = "cloud";
-          preferenceKey = `${listOptionsKey}:d1:${activeAccount.userId}`;
-          savedListOptions = readListOptions();
-          storageLabel.textContent = "Synced with Cloudflare";
-          render();
-          return;
-        }
+      const data = await getLegacyWorkspace();
+      if (generation !== scope) return;
+      if (data) {
+        entries = data.entries;
+        mode = "cloud";
+        preferenceKey = `${listOptionsKey}:d1:${activeAccount.userId}`;
+        savedListOptions = readListOptions();
+        storageLabel.textContent = "Synced with Cloudflare";
+        render();
+        return;
       }
       openCloudWorkspace(activeAccount);
       return;
@@ -375,8 +388,7 @@ async function initialize() {
   } catch (error) {
     if (generation !== scope) return;
     storageLabel.textContent = "Storage unavailable";
-    const page = currentPage();
-    if (page !== "account" && page !== "settings") {
+    if (isWorkspacePage()) {
       main.innerHTML = `<div class="empty-state"><h1>Couldn’t open your workspace</h1><p>${escapeHtml(error.message)}</p><button class="button primary" data-action="retry" type="button">Try again</button></div>`;
     }
   } finally {
@@ -982,7 +994,7 @@ search.addEventListener("keydown", (event) => {
 document.addEventListener("keydown", (event) => {
   if (event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open]")
     || event.ctrlKey || event.metaKey || event.altKey || event.isComposing || event.repeat) return;
-  if (currentPage() === "account" || currentPage() === "settings") return;
+  if (!isWorkspacePage()) return;
   if (event.key === "/") {
     event.preventDefault();
     search.focus();
@@ -999,7 +1011,7 @@ window.addEventListener("hashchange", () => {
   render();
   if (cloudWorkspace && syncStatus) cloudUi.update(cloudWorkspace, cloudWorkspace.read(), syncStatus);
   window.scrollTo(0, 0);
-  if (currentPage() === "account" || currentPage() === "settings") main.focus();
+  if (!isWorkspacePage()) main.focus();
 });
 
 window.addEventListener("storage", (event) => {
@@ -1045,7 +1057,7 @@ function changeWorkspace(account) {
     preferenceKey = listOptionsKey;
     savedListOptions = readListOptions();
   }
-  if (currentPage() !== "account" && currentPage() !== "settings") {
+  if (isWorkspacePage()) {
     main.innerHTML = '<p class="loading" role="status">Loading your workspace…</p>';
   }
   void initialize();
@@ -1062,7 +1074,7 @@ function openCloudWorkspace(account) {
       cloudReady = Boolean(workspace);
       syncStatus = status;
       storageLabel.textContent = "Supabase workspace";
-      if (changed && currentPage() !== "account" && currentPage() !== "settings") render();
+      if (changed && isWorkspacePage()) render();
       cloudUi.update(repo, workspace, status);
     },
     onIssue: (text) => { if (cloudWorkspace === repo) notify(text); },
@@ -1072,7 +1084,7 @@ function openCloudWorkspace(account) {
   savedListOptions = readListOptions();
   mode = "supabase";
   storageLabel.textContent = "Loading account workspace…";
-  if (currentPage() !== "account" && currentPage() !== "settings") render();
+  if (isWorkspacePage()) render();
   repo.begin();
 }
 
@@ -1085,7 +1097,22 @@ setInterval(() => {
   if (document.visibilityState === "visible") void cloudWorkspace?.sync(true);
 }, 30000);
 
-const accounts = setupAccounts({ main, api, render, notify, onWorkspaceSession: changeWorkspace });
+const accounts = setupAccounts({
+  main, api, render, notify, onWorkspaceSession: changeWorkspace,
+  async readAccountWorkspace({ userId, project }) {
+    const generation = scope;
+    if (activeAccount?.userId !== userId || activeAccount.project !== project) throw new Error("The active workspace changed.");
+    const repo = cloudWorkspace ?? createCloudWorkspace({ client: activeAccount.client, account: userId, project });
+    const [data, legacy] = await Promise.all([repo.exportData(), getLegacyWorkspace()]);
+    if (generation !== scope) throw new Error("The active workspace changed.");
+    return { ...data, legacyWorkspace: legacy ? migrateWorkspace(legacy) : undefined };
+  },
+  async clearAccountWorkspace({ userId, project }) {
+    await removeCloudWorkspace(project, userId);
+    localStorage.removeItem(`${listOptionsKey}:d1:${userId}`);
+  },
+});
+if (isPolicyPage(currentPage())) render();
 void accounts.initialize().finally(() => { if (!scope) void initialize(); });
 const url = new URL(location.href);
 const malResult = url.searchParams.get("mal");

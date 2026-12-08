@@ -119,5 +119,28 @@ begin
 end;
 $$;
 
-select 'Phase C transaction, ownership and replay tests passed' as result;
+reset role;
+do $$
+declare
+  owner_a uuid := current_setting('gamify_test.owner_a')::uuid;
+  owner_b uuid := current_setting('gamify_test.owner_b')::uuid;
+begin
+  if not exists (select 1 from public.workspace_receipts where user_id = owner_a) then
+    raise exception 'No receipt was created for the account being deleted';
+  end if;
+  delete from auth.users where id = owner_a;
+  if exists (select 1 from auth.users where id = owner_a)
+    or exists (select 1 from public.workspace_receipts where user_id = owner_a)
+    or exists (select 1 from public.games where user_id = owner_a) then
+    raise exception 'Account deletion left Auth data, sync receipts or games';
+  end if;
+  if not exists (select 1 from auth.users where id = owner_b)
+    or not exists (select 1 from public.workspace_receipts where user_id = owner_b)
+    or not exists (select 1 from public.games where user_id = owner_b) then
+    raise exception 'Account deletion removed another owner''s data';
+  end if;
+end;
+$$;
+
+select 'Workspace transaction, ownership, replay and account deletion tests passed' as result;
 rollback;

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createCloudWorkspace } from "../public/cloud-repository.js";
+import { createCloudWorkspace, removeCloudWorkspace } from "../public/cloud-repository.js";
 import { decodeCloudWorkspace, encodeChanges, workspaceChanges } from "../public/cloud-workspace.js";
 import { createBrowserWorkspace } from "../public/workspace-repository.js";
-import { prepareBackupImport } from "../public/workspace-data.js";
+import { prepareBackupImport, validateBackup } from "../public/workspace-data.js";
 
 const storageRow = {
   id: "row-a", legacy_id: "steam-570", steam_app_id: 570, title: "Example", status: "backlog", notes: "",
@@ -15,7 +15,11 @@ const response = () => ({ version: 9, revision: 0, games: [{ ...storageRow }], a
 
 function deviceStorage() {
   const values = new Map();
-  return { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
 }
 
 function fixture() {
@@ -176,4 +180,41 @@ test("cross-device conflicts roll back the optimistic entry and retain the draft
   assert.equal(repo.read().entries[0].title, "This device");
   assert.deepEqual(JSON.parse(f.storage.getItem(repo.key)).retained, []);
   repo.stop();
+});
+
+test("account export reads the current cloud copy and includes drafts without uploading them", async () => {
+  const f = fixture();
+  const repo = f.open();
+  await repo.sync(true);
+  f.setOnline(false);
+  await updateTitle(repo, "Pending edit");
+  f.server.games[0].title = "Cloud edit";
+  const cache = JSON.parse(f.storage.getItem(repo.key));
+  cache.retained = [{ ...cache.pending[0], message: "Review conflict", request: { operation_id: "internal" } }];
+  f.storage.setItem(repo.key, JSON.stringify(cache));
+
+  const data = await repo.exportData();
+  assert.equal(validateBackup(data.workspace).entries[0].title, "Cloud edit");
+  assert.equal(data.pendingEdits[0].changes[0].after.title, "Pending edit");
+  assert.equal(data.retainedEdits[0].message, "Review conflict");
+  assert.equal(data.retainedEdits[0].request, undefined);
+  assert.deepEqual(JSON.parse(f.storage.getItem(repo.key)), cache);
+  assert.ok(f.rpcCalls.every(({ name, args }) => name === "gamify_read_workspace" && args.account_id === "user-a"));
+  repo.stop();
+});
+
+test("account deletion clears only the selected cloud cache and its preferences", async () => {
+  const f = fixture();
+  const repo = f.open();
+  const other = f.open("user-b");
+  const guest = createBrowserWorkspace(f.storage, null);
+  for (const key of [repo.key, repo.key + ":list-options", other.key, other.key + ":list-options", guest.key]) {
+    f.storage.setItem(key, key);
+  }
+  await removeCloudWorkspace("https://sample.example", "user-a", f.storage, null);
+  assert.equal(f.storage.getItem(repo.key), null);
+  assert.equal(f.storage.getItem(repo.key + ":list-options"), null);
+  for (const key of [other.key, other.key + ":list-options", guest.key]) {
+    assert.equal(f.storage.getItem(key), key);
+  }
 });

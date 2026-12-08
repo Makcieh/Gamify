@@ -2,9 +2,13 @@ const workspacePages = new Set(["dashboard", "games", "anime", "projects"]);
 const emailTypes = new Set(["email", "signup", "recovery", "email_change"]);
 const callbackKeys = ["code", "sb_flow_id", "token_hash", "type", "error", "error_code", "error_description", "access_token", "refresh_token"];
 
-export function workspacePage(hash) {
+export function workspacePage(hash, fallback = "dashboard") {
   const page = hash.replace(/^#/, "");
-  return workspacePages.has(page) ? page : "dashboard";
+  return workspacePages.has(page) ? page : fallback;
+}
+
+export function isPolicyPage(page) {
+  return page === "terms" || page === "privacy";
 }
 
 export function readAuthCallback(href) {

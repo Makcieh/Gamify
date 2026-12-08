@@ -46,6 +46,7 @@ export function signInPage({ loading, error, config, variant, email }) {
       `<form data-account-form="signup">
         <label>Display name <input name="displayName" required maxlength="100" autocomplete="nickname"></label>
         ${emailInput(email)}${passwordInput(true)}
+        <p>Read the <a href="#terms">Terms of use</a> and <a href="#privacy">Privacy notice</a> before creating your account.</p>
         <button type="submit" class="button primary">Create account</button>
       </form>${statusLine()}`, `${action("login", "Already have an account? Sign in")}${guestButton}`);
   }
@@ -98,8 +99,12 @@ export function settingsPage({ user, profile, profileError, canDelete, reauth })
           <button type="submit" class="button secondary">Update password</button>${statusLine()}
         </form>
       </section>
-      <section class="account-card account-danger"><h2>Delete account</h2>
-        <p>Deletion permanently removes your account and its Supabase data. Your workspace on this device stays available.</p>
+      <section class="account-card account-danger"><h2>Account data and deletion</h2>
+        <p>Download your profile, cloud workspace, and unsynced account edits on this device before deleting your account.</p>
+        <form data-account-form="export">
+          <button type="submit" class="button secondary">Download account data</button>${statusLine()}
+        </form>
+        <p>Deletion permanently removes your sign-in and Supabase workspace. Your separate guest workspace stays on this device. <a href="#privacy">Privacy notice</a></p>
         ${canDelete ? `<details><summary>Delete my account</summary>
           <form data-account-form="delete">
             <label>Type DELETE to confirm <input name="confirmation" required pattern="DELETE" maxlength="6" autocomplete="off"></label>
@@ -107,4 +112,20 @@ export function settingsPage({ user, profile, profileError, canDelete, reauth })
           </form></details>` : "<p>Account deletion is unavailable on this deployment.</p>"}
       </section>
     </div>`;
+}
+
+export function policyPage(page, back) {
+  const terms = page === "terms";
+  return accountPanel(terms ? "Terms of use" : "Privacy notice", terms
+    ? `<p>These are placeholder terms for Gamify.</p>
+      <p>Use Gamify to track your games, anime, and projects. Keep your account credentials secure and use connected services according to their terms.</p>
+      <p>Catalog results, artwork, and playtime come from third-party services and may change. You can download a copy of your workspace or delete your account from Account settings.</p>`
+    : `<p>This is a placeholder privacy notice for Gamify.</p>
+      <h2>Your account and workspace</h2>
+      <p>Supabase stores your sign-in details, private profile, and synced entries, including notes, progress, project tasks, activity, and saved lists. Your browser stores the guest workspace, account cache, and edits waiting to sync.</p>
+      <h2>Connected services</h2>
+      <p>Cloudflare runs Gamify. Steam and anime lookup requests send the profile identifier, search term, or episode being checked to the relevant catalog service. Artwork and avatar images can load from their original providers.</p>
+      <h2>Download or delete your data</h2>
+      <p>In <a href="#settings">Account settings</a>, download your account data or permanently delete your Supabase account and workspace. Deletion clears this browser’s account cache. Guest data, downloaded files, and copies in other browsers remain on those devices. Legacy D1 data belongs to the deployment and has a separate backup and deletion process.</p>`,
+    `<a class="account-link" href="#${back}">Return to Gamify</a>`);
 }

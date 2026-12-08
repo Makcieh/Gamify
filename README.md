@@ -48,7 +48,13 @@ For email confirmation or recovery across devices, the app also supports token-h
 
 Open **Sign in or create an account** in the sidebar, or use the account icon on a narrow screen. Confirm the signup email, sign in, and open **Account settings** from the account menu. The SDK handles session persistence and refresh. The local start script and Wrangler's custom build copy the SDK bundle from the lockfile-installed npm package. [Wrangler custom builds](https://developers.cloudflare.com/workers/wrangler/custom-builds/)
 
-For a deletion test, use a disposable account. In **Account settings → Delete account**, type `DELETE` and confirm. The Worker verifies the Supabase session and deletes the authenticated account. Supabase foreign keys remove its owned rows. The workspace saved on the device remains available.
+### Account data and privacy
+
+Open **Account settings → Account data and deletion → Download account data** while signed in and online. The JSON includes account details, the private profile, the latest synced entries and saved lists, and separate sections for pending and retained edits stored in that browser. The top-level workspace can be imported through **Backup & restore**. Pending and retained edits are available for reference in the JSON. An assigned D1 owner's download also includes a separate legacy workspace snapshot.
+
+To test deletion, use a disposable account with the Worker secret `SUPABASE_SECRET_KEY` set. Download and open the JSON first, then choose **Delete my account**, type `DELETE`, and confirm. The Worker verifies the Supabase session and permanently deletes its Auth user. Database foreign keys remove all of that user's Gamify rows and sync receipts. Gamify clears that account's cache and preferences in the browser and opens the guest workspace. Downloaded files and caches in other browsers remain on those devices. An optional deployment-owned D1 database is managed separately. [Supabase user deletion](https://supabase.com/docs/guides/auth/managing-user-data#deleting-users)
+
+The **Terms of use** and **Privacy notice** placeholders are linked in the site footer and on the signup screen. The privacy page describes which data is stored in Supabase and in the browser and which lookups use third-party services.
 
 ### Worker API access
 

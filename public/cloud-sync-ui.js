@@ -1,3 +1,4 @@
+import { workspacePage } from "./account-flow.js";
 import { downloadWorkspaceJson } from "./backup-dialog.js";
 import { escapeHtml } from "./views.js";
 import { prepareBackupImport, validateBackup } from "./workspace-data.js";
@@ -88,7 +89,7 @@ export function setupCloudSyncUi({ readLocal, notify }) {
     retained = status.retained;
     download.hidden = !retained.length;
     if (!offered && !open.hidden && !status.decision && !status.retained.some(({ kind }) => kind === "local-import")
-      && !document.querySelector("dialog[open]") && !["#account", "#settings"].includes(location.hash)) {
+      && !document.querySelector("dialog[open]") && workspacePage(location.hash || "#dashboard", null)) {
       offered = true;
       openImport();
     }

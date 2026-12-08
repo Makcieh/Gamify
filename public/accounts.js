@@ -1,5 +1,6 @@
-import { accountError, readAuthCallback, safeAvatar, workspacePage } from "./account-flow.js";
-import { settingsPage, signInPage } from "./account-views.js";
+import { accountError, isPolicyPage, readAuthCallback, safeAvatar, workspacePage } from "./account-flow.js";
+import { policyPage, settingsPage, signInPage } from "./account-views.js";
+import { downloadWorkspaceJson } from "./backup-dialog.js";
 import { icon } from "./icons.js";
 
 const returnKey = "gamify.auth-return";
@@ -37,7 +38,7 @@ function requireSuccess({ data, error }) {
   return data;
 }
 
-export function setupAccounts({ main, api, render, notify, onWorkspaceSession }) {
+export function setupAccounts({ main, api, render, notify, onWorkspaceSession, readAccountWorkspace, clearAccountWorkspace }) {
   const name = document.querySelector("#workspace-name");
   const avatar = document.querySelector("#workspace-avatar");
   const footerLink = document.querySelector("#workspace-auth");
@@ -48,6 +49,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
   const accountPage = () => ["#account", "#settings"].includes(location.hash);
   const redirectTo = () => new URL("/", location.origin).href;
   let lastPage = callback?.nextPage ?? workspacePage(tabValue(returnKey) || location.hash);
+  let policyBack = accountPage() ? location.hash.slice(1) : lastPage;
   let config;
   let client;
   let session;
@@ -132,11 +134,11 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
     profileRequest++;
     profile = undefined;
     profileError = "";
+    reauth = false;
+    variant = "login";
     if (session) void loadProfile();
     else {
-      reauth = false;
       tabValue(recoveryKey, null);
-      variant = "login";
     }
     chrome();
     onWorkspaceSession?.(session ? {
@@ -173,6 +175,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
   function authChanged(event, next) {
     if (event === "INITIAL_SESSION") return;
     const changed = setSession(next);
+    if (changed && location.hash === "#settings") render();
     if (loading || pending) return;
     if (event === "PASSWORD_RECOVERY" && next) {
       requireRecovery();
@@ -267,6 +270,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
   }
 
   function view(page) {
+    if (isPolicyPage(page)) return policyPage(page, policyBack);
     if (page === "settings" && session && variant !== "recovery") {
       return settingsPage({ user: session.user, profile, profileError, canDelete: config?.canDelete, reauth });
     }
@@ -275,6 +279,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
 
   function routeChanged() {
     menu.open = false;
+    if (isPolicyPage(location.hash.slice(1))) return;
     if (!accountPage()) {
       lastPage = workspacePage(location.hash);
       tabValue(returnKey, lastPage);
@@ -283,6 +288,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
     } else if (session && location.hash === "#account" && variant !== "recovery") {
       location.hash = "settings";
     }
+    policyBack = accountPage() ? location.hash.slice(1) : lastPage;
   }
 
   function showVariant(next) {
@@ -374,7 +380,39 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
       reauth = false;
       return "Password updated.";
     },
+    async export() {
+      if (!navigator.onLine) throw { accountMessage: "Reconnect to download the latest account data." };
+      const userId = session.user.id;
+      const project = config.url;
+      const [{ user }, profileRow, { workspace, pendingEdits, retainedEdits, legacyWorkspace }] = await Promise.all([
+        client.auth.getUser().then(requireSuccess),
+        client.from("profiles").select("display_name,avatar_url,created_at,updated_at").eq("user_id", userId)
+          .abortSignal(AbortSignal.timeout(12000)).single().then(requireSuccess),
+        readAccountWorkspace({ userId, project }).catch((error) => {
+          throw { accountMessage: error.message };
+        }),
+      ]);
+      if (session?.user.id !== userId || user?.id !== userId) {
+        throw { accountMessage: "The account changed. Open Account settings to download the current account’s data." };
+      }
+      const { schemaVersion, entries, savedLists } = workspace;
+      downloadWorkspaceJson({
+        schemaVersion, entries, savedLists,
+        exportedAt: new Date().toISOString(),
+        account: {
+          id: user.id, email: user.email ?? null, pendingEmail: user.new_email ?? null,
+          createdAt: user.created_at, emailConfirmedAt: user.email_confirmed_at ?? null,
+          providers: [...new Set((user.identities ?? []).map(({ provider }) => provider))],
+          profile: profileRow,
+        },
+        pendingEdits, retainedEdits, ...(legacyWorkspace && { legacyWorkspace }),
+      }, "gamify-account-data");
+      return "Account data download started.";
+    },
     async delete(values) {
+      if (!navigator.onLine) throw { accountMessage: "Reconnect to delete your account." };
+      const userId = session.user.id;
+      const project = config.url;
       try {
         await api("/account/delete", {
           method: "POST",
@@ -384,8 +422,21 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
       } catch (error) {
         throw { accountMessage: error.message };
       }
-      await signOut();
-      notify("Account deleted.");
+      let cleared = true;
+      try {
+        if (session?.user.id === userId) {
+          setSession(null);
+          await signOut();
+        }
+      } catch {
+        cleared = false;
+      }
+      try {
+        await clearAccountWorkspace({ userId, project });
+      } catch {
+        cleared = false;
+      }
+      notify(cleared ? "Account deleted." : "Account deleted. Gamify couldn’t clear this browser’s account state.");
     },
   };
 
@@ -394,7 +445,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
     const kind = form.dataset.accountForm;
     if (!kind || !Object.hasOwn(submit, kind)) return;
     event.preventDefault();
-    if (!session && ["profile", "email", "password", "delete", "recovery"].includes(kind)) {
+    if (!session && ["profile", "email", "password", "export", "delete", "recovery"].includes(kind)) {
       message("Sign in again to make changes to your account.", true, form);
       return;
     }
@@ -407,7 +458,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession })
         form.querySelector(".account-verification").hidden = true;
       }
       return text;
-    });
+    }, kind === "export" ? "Preparing your account data…" : kind === "delete" ? "Deleting your account…" : undefined);
   });
 
   document.addEventListener("click", (event) => {

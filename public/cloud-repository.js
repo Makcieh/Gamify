@@ -2,6 +2,7 @@ import { decodeCloudWorkspace, encodeChanges, overlayWorkspace, workspaceChanges
 
 const empty = () => ({ server: null, pending: [], retained: [], localDecision: null });
 const retryLimit = 60000;
+const workspaceKey = (project, account) => `gamify.cloud.v1:${project}:${account}`;
 
 function rpcError(error, status) {
   const unavailable = !status || status === 408 || status === 429 || (status >= 500 && !error.code?.match(/^[0-9A-Z]{5}$/)) || status === 502 || status === 503 || status === 504;
@@ -21,7 +22,7 @@ export function createCloudWorkspace({
   client, account, project, storage = localStorage, locks = navigator.locks,
   online = () => navigator.onLine, uuid = () => crypto.randomUUID(), onChange, onIssue,
 }) {
-  const key = `gamify.cloud.v1:${project}:${account}`;
+  const key = workspaceKey(project, account);
   let state = empty();
   let running;
   let stopped = false;
@@ -227,8 +228,22 @@ export function createCloudWorkspace({
     void sync();
   }
 
+  async function exportData() {
+    // Take the cloud snapshot and queue under the same sync lock to avoid omitting an edit
+    // that finishes uploading during the export.
+    return exclusive("network", () => exclusive("storage", async () => {
+      const { workspace } = await rpc("gamify_read_workspace", {});
+      const { pending, retained } = load();
+      return {
+        workspace,
+        pendingEdits: pending.map(({ kind, changes }) => ({ kind, changes })),
+        retainedEdits: retained.map(({ kind, changes, message }) => ({ kind, changes, message })),
+      };
+    }));
+  }
+
   return {
-    key, begin, read, transact, sync, reapply,
+    key, begin, read, transact, sync, reapply, exportData,
     skipImport: () => write((latest) => ({ ...latest, localDecision: "skipped" })),
     updateFromStorage() {
       try {
@@ -244,4 +259,14 @@ export function createCloudWorkspace({
       clearTimeout(retryTimer);
     },
   };
+}
+
+export async function removeCloudWorkspace(project, account, storage = localStorage, locks = navigator.locks) {
+  const key = workspaceKey(project, account);
+  const remove = () => {
+    storage.removeItem(key + ":list-options");
+    storage.removeItem(key);
+  };
+  if (locks) await locks.request(key + ":network", () => locks.request(key + ":storage", remove));
+  else remove();
 }
