@@ -1,4 +1,4 @@
-import { sections } from "./entries.js";
+import { sections, validDate } from "./entries.js";
 
 const alphabetical = new Intl.Collator(undefined, { sensitivity: "base" });
 const hoursRanges = [
@@ -7,6 +7,27 @@ const hoursRanges = [
   { value: "10-to-50", label: "10 to under 50 h", matches: (hours) => hours >= 10 && hours < 50 },
   { value: "50-plus", label: "50+ h", matches: (hours) => hours >= 50 },
 ];
+const animeProgressChoices = [
+  { value: "not-started", label: "Not started" },
+  { value: "in-progress", label: "In progress" },
+  { value: "finished", label: "Finished" },
+];
+const episodeRanges = [
+  { value: "short", label: "Short (12 or fewer)", matches: (total) => total <= 12 },
+  { value: "medium", label: "Medium (13–26)", matches: (total) => total >= 13 && total <= 26 },
+  { value: "long", label: "Long (27+)", matches: (total) => total >= 27 },
+];
+const dueDateChoices = [
+  { value: "overdue", label: "Overdue" },
+  { value: "week", label: "Due this week" },
+  { value: "month", label: "Due this month" },
+  { value: "none", label: "No date" },
+];
+const projectProgressRanges = [
+  { value: "low", label: "0–25%", matches: (progress) => progress <= 25 },
+  { value: "medium", label: "26–75%", matches: (progress) => progress >= 26 && progress <= 75 },
+  { value: "high", label: "76–100%", matches: (progress) => progress >= 76 },
+];
 
 function nonemptyText(value) {
   return typeof value === "string" && value.trim() ? value.trim() : null;
@@ -14,6 +35,64 @@ function nonemptyText(value) {
 
 export function gameHours(entry) {
   return Number.isFinite(entry.hours) && entry.hours >= 0 ? entry.hours : null;
+}
+
+export function episodesWatched(entry) {
+  return Number.isInteger(entry.watched) && entry.watched >= 0 && entry.watched <= 10000 ? entry.watched : null;
+}
+
+export function episodeTotal(entry) {
+  return Number.isInteger(entry.total) && entry.total > 0 && entry.total <= 10000 ? entry.total : null;
+}
+
+function episodesRemaining(entry) {
+  const watched = episodesWatched(entry);
+  const total = episodeTotal(entry);
+  return watched !== null && total !== null && watched <= total ? total - watched : null;
+}
+
+export function animeProgress(entry) {
+  const remaining = episodesRemaining(entry);
+  return remaining === null ? null : episodesWatched(entry) / episodeTotal(entry) * 100;
+}
+
+function animeProgressStatus(entry) {
+  if (entry.status === "completed" || episodesRemaining(entry) === 0) return "finished";
+  const watched = episodesWatched(entry);
+  const total = episodeTotal(entry);
+  if (watched === null || (total !== null && watched > total)) return null;
+  return watched === 0 ? "not-started" : "in-progress";
+}
+
+export function projectDueDate(entry) {
+  return typeof entry.dueDate === "string" && validDate(entry.dueDate) ? entry.dueDate : null;
+}
+
+export function projectProgress(entry) {
+  return Number.isInteger(entry.progress) && entry.progress >= 0 && entry.progress <= 100 ? entry.progress : null;
+}
+
+function matchesRange(value, selected, ranges) {
+  return value !== null && ranges.find((range) => range.value === selected)?.matches(value);
+}
+
+function matchesDueDate(entry, selected, now) {
+  const date = projectDueDate(entry);
+  if (selected === "none") return date === null;
+  if (!date) return false;
+  const year = now.getFullYear();
+  const month = now.getMonth();
+  const day = now.getDate();
+  // Compare local calendar days on a UTC timeline to avoid daylight saving shifts.
+  const today = Date.UTC(year, month, day);
+  const due = Date.parse(date);
+  if (selected === "overdue") return due < today;
+  if (due < today) return false;
+  if (selected === "week") {
+    const daysUntilSunday = (7 - now.getDay()) % 7;
+    return due <= Date.UTC(year, month, day + daysUntilSunday);
+  }
+  return due < Date.UTC(year, month + 1, 1);
 }
 
 function platformKey(entry) {
@@ -47,10 +126,43 @@ export const listOptions = {
       },
       hours: {
         label: "Hours played", choices: () => hoursRanges,
-        matches: (entry, selected) => {
-          const hours = gameHours(entry);
-          return hours !== null && hoursRanges.find(({ value }) => value === selected)?.matches(hours);
-        },
+        matches: (entry, selected) => matchesRange(gameHours(entry), selected, hoursRanges),
+      },
+    },
+  },
+  anime: {
+    defaultSort: "title",
+    sorts: {
+      title: { label: "Title", direction: "asc", value: (entry) => nonemptyText(entry.title) },
+      progress: { label: "Progress %", direction: "desc", value: animeProgress },
+      remaining: { label: "Episodes remaining", direction: "asc", value: episodesRemaining },
+      total: { label: "Total episodes", direction: "asc", value: episodeTotal },
+      status: { label: "Status", direction: "asc", value: (entry) => statusLabel("anime", entry.status) },
+    },
+    filters: {
+      progress: {
+        label: "Progress", choices: () => animeProgressChoices,
+        matches: (entry, selected) => animeProgressStatus(entry) === selected,
+      },
+      episodes: {
+        label: "Total episodes", choices: () => episodeRanges,
+        matches: (entry, selected) => matchesRange(episodeTotal(entry), selected, episodeRanges),
+      },
+    },
+  },
+  projects: {
+    defaultSort: "due",
+    sorts: {
+      due: { label: "Due date", direction: "asc", value: projectDueDate },
+      progress: { label: "Progress %", direction: "desc", value: projectProgress },
+      title: { label: "Title", direction: "asc", value: (entry) => nonemptyText(entry.title) },
+      status: { label: "Status", direction: "asc", value: (entry) => statusLabel("projects", entry.status) },
+    },
+    filters: {
+      due: { label: "Due date", choices: () => dueDateChoices, matches: matchesDueDate },
+      progress: {
+        label: "Progress", choices: () => projectProgressRanges,
+        matches: (entry, selected) => matchesRange(projectProgress(entry), selected, projectProgressRanges),
       },
     },
   },
@@ -77,14 +189,14 @@ export function normalizeListOptions(category, entries, saved) {
   return { sort, direction, status, filters };
 }
 
-export function sortAndFilterEntries(category, entries, options) {
+export function sortAndFilterEntries(category, entries, options, now) {
   const config = listOptions[category];
   const { value } = config.sorts[options.sort];
   const active = Object.entries(config.filters).filter(([name]) => options.filters[name].length);
   const direction = options.direction === "desc" ? -1 : 1;
   return entries.map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => (options.status === "all" || entry.status === options.status)
-      && active.every(([name, definition]) => definition.matches(entry, options.filters[name])))
+      && active.every(([name, definition]) => definition.matches(entry, options.filters[name], now)))
     .map(({ entry, index }) => ({ entry, key: value(entry, index) }))
     .sort((a, b) => {
       if (a.key === null && b.key !== null) return 1;

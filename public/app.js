@@ -24,7 +24,6 @@ const storageLabel = document.querySelector("#storage-label");
 const headerAdd = document.querySelector(".header-add");
 let entries = [];
 let mode;
-let filter = "all";
 const savedListOptions = readListOptions();
 let editing = null;
 let editingTags = [];
@@ -219,7 +218,7 @@ function render() {
   }
   headerAdd.disabled = busy;
   main.innerHTML = query ? searchPage(entries, query)
-    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, filter, savedListOptions[page], filtersExpanded);
+    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, savedListOptions[page], filtersExpanded);
 }
 
 async function initialize() {
@@ -563,20 +562,12 @@ document.addEventListener("click", async (event) => {
   const link = event.target.closest("[data-nav], .brand, .compact-brand, .section-link");
   if (link && search.value) {
     search.value = "";
-    filter = "all";
     render();
   }
   const pill = event.target.closest("[data-filter]");
   if (pill) {
     const status = pill.dataset.filter;
-    const focus = `[data-filter="${status}"]`;
-    if (listOptions[currentPage()]) {
-      updateListOptions((current) => ({ ...current, status }), focus);
-    } else {
-      filter = status;
-      render();
-      main.querySelector(focus)?.focus();
-    }
+    updateListOptions((current) => ({ ...current, status }), `[data-filter="${status}"]`);
   }
   const button = event.target.closest("[data-action]");
   if (!button || busy) return;
@@ -649,7 +640,6 @@ document.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("hashchange", () => {
-  filter = "all";
   search.value = "";
   render();
   window.scrollTo(0, 0);

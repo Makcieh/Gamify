@@ -1,6 +1,9 @@
 import { icon } from "./icons.js";
 import { artNames, sections } from "./entries.js";
-import { gameHours, listOptions, normalizeListOptions, sortAndFilterEntries } from "./list-options.js";
+import {
+  animeProgress, episodesWatched, episodeTotal, gameHours, listOptions,
+  normalizeListOptions, projectDueDate, projectProgress, sortAndFilterEntries,
+} from "./list-options.js";
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -50,11 +53,15 @@ function progress(value) {
 }
 
 function episodeCount(entry) {
-  return entry.total === null ? `${entry.watched} episodes watched` : `${entry.watched} / ${entry.total} episodes`;
+  const watched = episodesWatched(entry);
+  const total = episodeTotal(entry);
+  if (watched === null || (total !== null && watched > total)) return "Progress unknown";
+  return total === null ? `${watched} episodes watched` : `${watched} / ${total} episodes`;
 }
 
 function episodesProgress(entry) {
-  return entry.total === null ? "" : progress(Math.round(100 * entry.watched / entry.total));
+  const percent = animeProgress(entry);
+  return percent === null ? "" : progress(Math.round(percent));
 }
 
 function entryTags(entry) {
@@ -79,7 +86,9 @@ function gameCard(entry) {
 }
 
 function animeCard(entry) {
-  const canAdvance = entry.status !== "completed" && (entry.total === null ? entry.watched < 10000 : entry.watched < entry.total);
+  const watched = episodesWatched(entry);
+  const limit = entry.total === null ? 10000 : episodeTotal(entry);
+  const canAdvance = entry.status !== "completed" && watched !== null && limit !== null && watched < limit;
   return `
     <article class="media-card anime-card">
       ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
@@ -95,11 +104,13 @@ function animeCard(entry) {
 }
 
 function projectDate(entry) {
-  if (!entry.dueDate) return "";
-  return `<span>${icon("calendar")}<time datetime="${entry.dueDate}" title="${entry.dueDate}">${shortDate.format(new Date(`${entry.dueDate}T00:00:00Z`))}</time></span>`;
+  const due = projectDueDate(entry);
+  if (due === null) return "";
+  return `<span>${icon("calendar")}<time datetime="${due}" title="${due}">${shortDate.format(new Date(`${due}T00:00:00Z`))}</time></span>`;
 }
 
 function projectRow(entry, compact = false) {
+  const percent = projectProgress(entry);
   return `
     <article class="project-row ${compact ? "project-compact" : ""}">
       <span class="project-icon">${icon("folder")}</span>
@@ -109,7 +120,7 @@ function projectRow(entry, compact = false) {
         ${compact ? "" : entryTags(entry)}
       </div>
       ${statusPill(entry)}
-      <div class="project-progress">${progress(entry.progress)}<span>${entry.progress}%</span></div>
+      <div class="project-progress">${percent === null ? "<span>Unknown</span>" : `${progress(percent)}<span>${percent}%</span>`}</div>
       ${compact ? "" : `<div class="project-date">${projectDate(entry) || "<span>No due date</span>"}</div>`}
       ${openButton(entry, icon(compact ? "chevron" : "edit"), "icon-button row-edit", `Edit ${entry.title}`)}
     </article>`;
@@ -239,23 +250,16 @@ function listToolbar(category, entries, options, resultCount, expanded) {
     </div>`;
 }
 
-export function categoryPage(category, allEntries, filter, savedOptions, filtersExpanded = false) {
+export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false) {
   const details = sections[category];
   const entries = allEntries.filter((entry) => entry.category === category);
   const options = [["all", "All entries"], ...Object.entries(details.statuses)];
-  const preferences = listOptions[category] ? normalizeListOptions(category, entries, savedOptions) : null;
-  const status = preferences?.status ?? filter;
-  const visible = preferences ? sortAndFilterEntries(category, entries, preferences)
-    : status === "all" ? entries : entries.filter((entry) => entry.status === status);
-  if (category === "projects") {
-    visible.sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
-  }
-  let content = emptyCategory(category);
-  if (entries.length) {
-    content = preferences
-      ? emptyState("No entries match these filters", details.icon, '<button class="button secondary" type="button" data-clear-list-filters>Clear filters</button>')
-      : emptyState("No entries with this status", details.icon, '<button class="button secondary" type="button" data-filter="all">Show all entries</button>');
-  }
+  const preferences = normalizeListOptions(category, entries, savedOptions);
+  const { status } = preferences;
+  const visible = sortAndFilterEntries(category, entries, preferences, new Date());
+  let content = entries.length
+    ? emptyState("No entries match these filters", details.icon, '<button class="button secondary" type="button" data-clear-list-filters>Clear filters</button>')
+    : emptyCategory(category);
   if (visible.length) {
     content = category === "projects" ? `<div class="project-list">${visible.map((entry) => projectRow(entry)).join("")}</div>`
       : `<div class="media-grid">${visible.map(category === "anime" ? animeCard : gameCard).join("")}</div>`;
@@ -272,7 +276,7 @@ export function categoryPage(category, allEntries, filter, savedOptions, filters
     <div class="filters" aria-label="Filter by status">${options.map(([id, label]) =>
       `<button class="filter${status === id ? " selected" : ""}" type="button" aria-pressed="${status === id}" data-filter="${id}">${label}</button>`
     ).join("")}</div>
-    ${preferences ? listToolbar(category, entries, preferences, visible.length, filtersExpanded) : ""}
+    ${listToolbar(category, entries, preferences, visible.length, filtersExpanded)}
     ${content}`;
 }
 
