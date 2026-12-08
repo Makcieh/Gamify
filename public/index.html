@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#11121a">
+    <meta name="theme-color" content="#0b0c14">
     <meta name="description" content="Your personal game library, anime watchlist, and project tracker.">
     <title>Gamify · Personal dashboard</title>
     <link rel="stylesheet" href="/styles.css">
@@ -15,14 +15,14 @@
       <aside class="sidebar" aria-label="Sidebar">
         <a class="brand" href="#dashboard" aria-label="Gamify dashboard">
           <span class="brand-icon" data-icon="gamepad"></span>
-          <span>Gamify<span class="brand-period">.</span></span>
+          <span>Gamify</span>
         </a>
         <nav class="navigation" aria-label="Main navigation">
           <p class="nav-caption">Workspace</p>
-          <a class="nav-link" href="#dashboard" data-nav="dashboard" aria-current="page"><span data-icon="grid"></span><span>Dashboard</span></a>
-          <a class="nav-link" href="#games" data-nav="games"><span data-icon="gamepad"></span><span>Game Library</span></a>
-          <a class="nav-link" href="#anime" data-nav="anime"><span data-icon="play"></span><span>Anime Watchlist</span></a>
-          <a class="nav-link" href="#projects" data-nav="projects"><span data-icon="folder"></span><span>Projects</span></a>
+          <a class="nav-link" href="#dashboard" data-nav="dashboard" aria-current="page"><span data-icon="grid"></span><span class="nav-label">Dashboard</span></a>
+          <a class="nav-link" href="#games" data-nav="games"><span data-icon="gamepad"></span><span class="nav-label">Game Library</span><span class="nav-count" data-nav-count="games" hidden></span></a>
+          <a class="nav-link" href="#anime" data-nav="anime"><span data-icon="play"></span><span class="nav-label">Anime Watchlist</span><span class="nav-count" data-nav-count="anime" hidden></span></a>
+          <a class="nav-link" href="#projects" data-nav="projects"><span data-icon="folder"></span><span class="nav-label">Projects</span><span class="nav-count" data-nav-count="projects" hidden></span></a>
         </nav>
         <div class="workspace-profile">
           <span class="profile-icon" id="workspace-avatar" data-icon="user"></span>

@@ -39,7 +39,7 @@ function requireSuccess({ data, error }) {
   return data;
 }
 
-export function setupAccounts({ main, api, render, notify, onWorkspaceSession, readAccountWorkspace, clearAccountWorkspace }) {
+export function setupAccounts({ main, api, render, notify, onWorkspaceSession, onDisplayName, readAccountWorkspace, clearAccountWorkspace }) {
   const name = document.querySelector("#workspace-name");
   const avatar = document.querySelector("#workspace-avatar");
   const footerLink = document.querySelector("#workspace-auth");
@@ -64,7 +64,7 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
   let variant = "login";
   let reauth = false;
   let profileRequest = 0;
-  let avatarUrl;
+  let avatarIdentity;
 
   function message(text = "", isError = false, scope = main) {
     const status = scope?.querySelector("[data-account-message]");
@@ -78,7 +78,9 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
   }
 
   function chrome() {
-    name.textContent = session ? profile?.display_name || session.user.email || "Gamify account" : "Personal workspace";
+    const displayName = session ? profile?.display_name || "" : "";
+    name.textContent = session ? displayName || session.user.email || "Gamify account" : "Personal workspace";
+    onDisplayName(displayName);
     footerLink.hidden = !config?.enabled || Boolean(session);
     menu.hidden = !session;
     if (!session) menu.open = false;
@@ -86,10 +88,13 @@ export function setupAccounts({ main, api, render, notify, onWorkspaceSession, r
     mobile.href = session ? "#settings" : "#account";
     mobile.setAttribute("aria-label", session ? "Account settings" : "Sign in");
     const url = session ? safeAvatar(profile?.avatar_url) : "";
-    if (url === avatarUrl) return;
-    avatarUrl = url;
+    const initial = Array.from(displayName || (session ? session.user.email || "" : ""))[0]?.toLocaleUpperCase() || "";
+    const identity = `${initial}:${url}`;
+    if (identity === avatarIdentity) return;
+    avatarIdentity = identity;
     for (const element of [avatar, mobile]) {
-      element.innerHTML = icon("user");
+      if (initial) element.textContent = initial;
+      else element.innerHTML = icon("user");
       if (!url) continue;
       const image = document.createElement("img");
       image.src = url;

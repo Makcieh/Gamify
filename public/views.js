@@ -245,25 +245,32 @@ function dashboardEntry(entry, reasons = []) {
   const { category } = entry;
   const section = sections[category];
   const amount = category === "games" ? gameHours(entry) : projectProgress(entry);
+  const due = category === "projects" ? projectDueDate(entry) : null;
   const progressText = category === "anime" ? episodeCount(entry) : amount === null ? "Progress unknown"
-    : category === "games" ? `${number.format(amount)} h played` : `${amount}% complete`;
+    : category === "games" ? `${number.format(amount)} h played` : `${amount}%`;
   const art = reasons.length || category === "projects" ? icon(section.icon) : artwork(entry);
   const badges = reasons.map(({ label, tone, date }) => `<span class="dashboard-reason reason-${tone}">${label}
     ${date ? `<time datetime="${date}">${shortDate.format(new Date(date))}</time>` : ""}</span>`).join("");
+  const indicator = {
+    games: `<span class="dashboard-resume">Resume playing ${icon("arrow")}</span>`,
+    anime: category === "anime" ? episodesProgress(entry) : "",
+    projects: category === "projects" && amount !== null ? progress(amount) : "",
+  }[category];
   return `<li>${openButton(entry, `
     <span class="dashboard-thumb dashboard-${category}" aria-hidden="true">${art}</span>
     <span class="dashboard-entry-text"><strong>${escapeHtml(entry.title)}</strong>
-      <span class="dashboard-entry-meta">${dashboardCategories[category]}${badges ? "" : ` · ${progressText}`}</span>
-      ${badges ? `<span class="dashboard-reasons">${badges}</span>` : ""}
-    </span>${icon("chevron")}`, "entry-name dashboard-entry")}</li>`;
+      <span class="dashboard-entry-meta">${dashboardCategories[category]}${badges ? "" : ` · ${progressText}${due ? ` · due <time datetime="${due}">${shortDate.format(new Date(due))}</time>` : ""}`}</span>
+      ${badges ? `<span class="dashboard-reasons">${badges}</span>` : indicator}
+    </span>`, `entry-name dashboard-entry${badges ? " dashboard-entry-alert" : ""}`)}</li>`;
 }
 
-function dashboardList(id, heading, symbol, items, empty) {
+function dashboardList(id, heading, items, empty) {
+  const isActive = id === "dashboard-active";
   const rows = items.slice(0, dashboardPreviewLength);
   const remaining = items.slice(dashboardPreviewLength);
   return `<section class="dashboard-panel dashboard-queue" aria-labelledby="${id}">
-    <h2 id="${id}"><span class="dashboard-heading-icon">${icon(symbol)}</span>${heading} <span class="count">${items.length}</span></h2>
-    ${rows.length ? `<ul class="dashboard-entries">${rows.join("")}</ul>` : `<p class="dashboard-empty">${empty}</p>`}
+    <h2 id="${id}">${heading}${isActive || items.length ? ` <span class="count">${items.length}${isActive ? " active" : ""}</span>` : ""}</h2>
+    ${rows.length ? `<ul class="dashboard-entries">${rows.join("")}</ul>` : empty}
     ${remaining.length ? `<details class="dashboard-more"><summary>Show ${remaining.length} more</summary>
       <ul class="dashboard-entries">${remaining.join("")}</ul></details>` : ""}
   </section>`;
@@ -271,9 +278,9 @@ function dashboardList(id, heading, symbol, items, empty) {
 
 function playtimeChart(months) {
   const max = Math.max(...months.map(({ hours }) => hours));
-  return `<section class="dashboard-panel" aria-labelledby="dashboard-playtime">
+  return `<section class="dashboard-panel dashboard-playtime" aria-labelledby="dashboard-playtime">
     <h3 id="dashboard-playtime">Game hours by month</h3>
-    <p class="dashboard-caption">Recorded playtime over the last six months</p>
+    <p class="dashboard-caption">Last six months</p>
     ${max ? `<ul class="dashboard-monthly">${months.map(({ key, date, hours }) => {
       const amount = hours > 0 && hours < 0.05 ? "&lt;0.1" : number.format(hours);
       const height = hours > 0 ? Math.max(2, hours / max * 100) : 0;
@@ -282,7 +289,9 @@ function playtimeChart(months) {
         <span class="dashboard-month-bar" aria-hidden="true"><i style="--bar-size:${height}%"></i></span>
         <time datetime="${key}" aria-label="${escapeHtml(fullChartMonth.format(date))}">${escapeHtml(chartMonth.format(date))}</time>
       </li>`;
-    }).join("")}</ul>` : '<p class="dashboard-empty">No playtime recorded in these months yet.</p>'}
+    }).join("")}</ul>` : `
+      <div class="dashboard-ghost-chart" aria-hidden="true">${months.map(() => "<span></span>").join("")}</div>
+      <div class="dashboard-chart-empty"><p>No playtime logged yet.</p><button class="button secondary" type="button" data-action="import-games">Import games</button></div>`}
   </section>`;
 }
 
@@ -301,28 +310,41 @@ function genreChart({ tagged, total, genres }) {
   </section>`;
 }
 
-export function dashboard(entries, now = new Date()) {
+export function dashboard(entries, now = new Date(), displayName = "") {
   const data = dashboardData(entries, now);
   const { active, attention, backlog, tracked, completed, episodesThisWeek, completedProjectsThisMonth } = data;
+  const hour = now.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const completion = tracked ? Math.round(completed * 100 / tracked) : 0;
+  const backlogSize = Object.values(backlog).reduce((sum, count) => sum + count, 0);
+  const backlogTrack = `<div class="dashboard-backlog-track" aria-hidden="true">
+    ${Object.entries(backlog).filter(([, count]) => count > 0).map(([category, count]) =>
+      `<i class="backlog-${category}" style="flex-grow:${count}"></i>`).join("")}
+  </div>`;
   const stats = [
-    ["completion", "Completion rate", tracked ? `${Math.round(completed * 100 / tracked)}%` : "—", `${completed} of ${tracked} tracked ${tracked === 1 ? "entry" : "entries"}`],
-    ["backlog", "Backlog size", Object.values(backlog).reduce((sum, count) => sum + count, 0),
-      `${backlog.games} ${backlog.games === 1 ? "game" : "games"} · ${backlog.anime} anime · ${backlog.projects} ${backlog.projects === 1 ? "project" : "projects"}`],
+    ["completion", "Completion rate", tracked ? `${completion}%` : "—", `${completed} of ${tracked} tracked ${tracked === 1 ? "entry" : "entries"}`, progress(completion)],
+    ["backlog", "Backlog size", backlogSize,
+      `${backlog.games} ${backlog.games === 1 ? "game" : "games"} · ${backlog.anime} anime · ${backlog.projects} ${backlog.projects === 1 ? "project" : "projects"}`, backlogTrack],
     ["episodes", "Episodes watched", episodesThisWeek, "Logged since Monday"],
     ["projects", "Projects completed", completedProjectsThisMonth, "Recorded this month"],
   ];
   return `
-    <div class="page-heading category-heading"><h1>Dashboard</h1>
+    <div class="page-heading dashboard-heading"><div>
+      <h1>${greeting}<span data-dashboard-name>${displayName ? `, ${escapeHtml(displayName)}` : ""}</span></h1>
+      <p>${active.length ? `${active.length} ${active.length === 1 ? "thing" : "things"} in progress. Pick up where you left off.` : "Track what you’re playing, watching, and working on."}</p>
+    </div>
       <button class="button secondary" type="button" data-action="backup">Backup &amp; restore</button>
     </div>
-    <div class="dashboard-grid">
-      ${dashboardList("dashboard-active", "Currently active", "play", active.map((entry) => dashboardEntry(entry)), "Nothing is in progress right now.")}
-      ${dashboardList("dashboard-attention", "Needs attention", "clock", attention.map(({ entry, reasons }) => dashboardEntry(entry, reasons)), "Nothing needs attention right now.")}
+    <div class="dashboard-grid dashboard-overview">
+      ${dashboardList("dashboard-active", "Continue", active.map((entry) => dashboardEntry(entry)),
+        '<p class="dashboard-empty">Nothing is in progress right now.</p>')}
+      ${dashboardList("dashboard-attention", "Needs attention", attention.map(({ entry, reasons }) => dashboardEntry(entry, reasons)),
+        `<div class="dashboard-empty dashboard-clear"><span aria-hidden="true">${icon("check")}</span><p>All clear. Nothing is overdue.</p></div>`)}
     </div>
     <section class="dashboard-stats" aria-labelledby="dashboard-stats">
       <h2 id="dashboard-stats">Workspace stats</h2>
-      <dl class="dashboard-metrics">${stats.map(([key, label, value, detail]) => `<div class="dashboard-metric" data-stat="${key}">
-        <dt>${label}</dt><dd><strong>${value}</strong><small>${detail}</small></dd>
+      <dl class="dashboard-metrics">${stats.map(([key, label, value, detail, track = ""]) => `<div class="dashboard-metric" data-stat="${key}">
+        <dt>${label}</dt><dd><strong>${value}</strong><div class="dashboard-metric-detail">${track}<small>${detail}</small></div></dd>
       </div>`).join("")}</dl>
       <div class="dashboard-grid dashboard-charts">${playtimeChart(data.monthlyPlaytime)}${genreChart(data.animeGenres)}</div>
     </section>`;

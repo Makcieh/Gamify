@@ -32,7 +32,7 @@ test("dashboard applies category statuses and merges attention reasons", () => {
   assert.deepEqual(data.attention.map(({ entry }) => entry.id), ["blocked", "project", "anime", "game", "paused-game"]);
   assert.deepEqual(data.attention[0].reasons.map(({ tone }) => tone), ["overdue", "blocked"]);
   const html = dashboard(entries, now);
-  assert.match(html, /Currently active/);
+  assert.match(html, /Continue/);
   assert.match(html, /Needs attention/);
   assert.doesNotMatch(html, /data-id="archived"/);
 });
@@ -61,8 +61,9 @@ test("dashboard stats use local weeks, month boundaries and recorded history onl
   ]);
   assert.deepEqual(data.animeGenres, { tagged: 2, total: 3, genres: [{ label: "Mystery", count: 2 }, { label: "Drama", count: 1 }] });
   const empty = dashboard([], now);
-  assert.match(empty, /Nothing needs attention/);
-  assert.match(empty, /No playtime recorded/);
+  assert.match(empty, /All clear/);
+  assert.match(empty, /No playtime logged/);
+  assert.match(empty, /data-action="import-games"/);
 });
 
 test("editor activity counts positive changes, corrects the current bucket and keeps old totals separate", () => {

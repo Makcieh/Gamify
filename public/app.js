@@ -36,8 +36,10 @@ const toastMessage = document.querySelector("#toast-message");
 const undoButton = document.querySelector("#toast-undo");
 const storageLabel = document.querySelector("#storage-label");
 const headerAdd = document.querySelector(".header-add");
+const navCounts = document.querySelectorAll("[data-nav-count]");
 const airingResults = new Map();
 let entries = [];
+let dashboardName = "";
 let mode;
 const deviceWorkspace = createBrowserWorkspace();
 let cloudWorkspace;
@@ -313,6 +315,12 @@ function render() {
   const page = currentPage();
   const workspaceRoute = isWorkspacePage(page);
   if (!mode && workspaceRoute) return;
+  const totals = { games: 0, anime: 0, projects: 0 };
+  for (const { category } of entries) totals[category]++;
+  for (const badge of navCounts) {
+    badge.hidden = !mode || (Boolean(cloudWorkspace) && !cloudReady);
+    badge.textContent = totals[badge.dataset.navCount];
+  }
   const query = search.value.trim();
   const toolbar = main.querySelector("[data-list-tools]");
   const filtersExpanded = toolbar?.dataset.listTools === page
@@ -342,7 +350,8 @@ function render() {
     return;
   }
   main.innerHTML = query ? searchPage(entries, query)
-    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults);
+    : page === "dashboard" ? dashboard(entries, new Date(), dashboardName)
+      : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults);
 }
 
 let activeAccount;
@@ -1039,6 +1048,7 @@ function changeWorkspace(account) {
   cloudReady = false;
   syncStatus = undefined;
   entries = [];
+  for (const badge of navCounts) badge.hidden = true;
   search.value = "";
   airingResults.clear();
   busy = false;
@@ -1099,6 +1109,11 @@ setInterval(() => {
 
 const accounts = setupAccounts({
   main, api, render, notify, onWorkspaceSession: changeWorkspace,
+  onDisplayName(name) {
+    dashboardName = name;
+    const greetingName = main.querySelector("[data-dashboard-name]");
+    if (greetingName) greetingName.textContent = name ? `, ${name}` : "";
+  },
   async readAccountWorkspace({ userId, project }) {
     const generation = scope;
     if (activeAccount?.userId !== userId || activeAccount.project !== project) throw new Error("The active workspace changed.");
