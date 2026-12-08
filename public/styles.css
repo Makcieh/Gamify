@@ -204,6 +204,22 @@ progress::-moz-progress-bar { border-radius: 10px; background: #8793fc; }
 .filter { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); min-height: 36px; font-weight: 620; }
 .filter:hover { color: var(--text); background: var(--surface-hover); }
 .filter.selected { color: #dbe0ff; border-color: #444a83; background: #292f56; }
+.list-tools { display: grid; gap: 10px; margin-bottom: 17px; }
+.list-toolbar, .active-list-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.list-toolbar .button, .active-list-filters .button { min-height: 36px; }
+.list-sort, .list-filter-select { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 13px; font-weight: 620; }
+.list-tools select { min-height: 36px; max-width: 100%; padding: 7px 28px 7px 10px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }
+.list-tools [aria-expanded="true"] svg { transform: rotate(180deg); }
+.list-count { margin-left: auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.list-filter-panel { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 13px 22px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+.list-filter-panel fieldset { flex: 1 1 250px; min-width: 0; padding: 0; border: 0; }
+.list-filter-panel legend { margin-bottom: 6px; color: var(--muted); font-size: 13px; font-weight: 620; }
+.list-filter-choices { display: flex; flex-wrap: wrap; gap: 6px 14px; }
+.list-filter-choice { display: flex; align-items: center; gap: 6px; min-height: 30px; min-width: 0; font-size: 13px; cursor: pointer; }
+.list-filter-choice span { overflow-wrap: anywhere; }
+.list-filter-choice input { flex: none; accent-color: var(--accent); }
+.list-filter-choices > p, .active-list-filters > span { color: var(--muted); font-size: 12px; }
+.active-list-filters .entry-tag { min-height: 30px; }
 .empty-state { min-height: 183px; display: grid; align-content: center; justify-items: center; gap: 12px; padding: 22px; text-align: center; }
 .empty-state h2 { font-size: 17px; }
 .empty-state p, .loading { color: var(--muted); }

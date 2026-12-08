@@ -1,5 +1,6 @@
 import { icon } from "./icons.js";
 import { artNames, sections } from "./entries.js";
+import { gameHours, listOptions, normalizeListOptions, sortAndFilterEntries } from "./list-options.js";
 
 export function escapeHtml(value) {
   return String(value ?? "").replace(/[&<>"']/g, (character) => ({
@@ -62,6 +63,7 @@ function entryTags(entry) {
 }
 
 function gameCard(entry) {
+  const hours = gameHours(entry);
   return `
     <article class="media-card game-card">
       ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
@@ -70,7 +72,7 @@ function gameCard(entry) {
           ${openButton(entry, escapeHtml(entry.title), "entry-name")}
           ${statusPill(entry)}
         </div>
-        <div class="media-meta"><span>${escapeHtml(entry.platform || "Platform unspecified")}</span><span>${icon("clock")}${number.format(entry.hours)} h played</span></div>
+        <div class="media-meta"><span>${escapeHtml(entry.platform || "Platform unspecified")}</span><span>${icon("clock")}${hours === null ? "Playtime unknown" : `${number.format(hours)} h played`}</span></div>
         ${entryTags(entry)}
       </div>
     </article>`;
@@ -188,17 +190,72 @@ export function dashboard(entries) {
     </div>`;
 }
 
-export function categoryPage(category, allEntries, filter) {
+function listToolbar(category, entries, options, resultCount, expanded) {
+  const config = listOptions[category];
+  const panelId = `list-filters-${category}`;
+  const chips = [];
+  if (options.status !== "all") chips.push({ key: "status", group: "Status", label: sections[category].statuses[options.status] });
+  const fields = Object.entries(config.filters).map(([key, definition]) => {
+    const choices = definition.choices(entries);
+    const selected = options.filters[key];
+    for (const { value, label } of choices) {
+      if (definition.multiple ? selected.includes(value) : selected === value) {
+        chips.push({ key, value, group: definition.label, label });
+      }
+    }
+    if (definition.multiple) {
+      const checkboxes = choices.map(({ value, label }) =>
+        `<label class="list-filter-choice"><input type="checkbox" data-list-filter="${key}" value="${escapeHtml(value)}"${selected.includes(value) ? " checked" : ""}><span>${escapeHtml(label)}</span></label>`);
+      return `<fieldset><legend>${definition.label}</legend><div class="list-filter-choices">${checkboxes.join("") || "<p>No platforms listed</p>"}</div></fieldset>`;
+    }
+    return `<label class="list-filter-select">${definition.label}
+      <span class="select-wrap"><select data-list-filter="${key}"><option value="">Any</option>
+        ${choices.map(({ value, label }) => `<option value="${escapeHtml(value)}"${value === selected ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+      </select>${icon("chevrondown")}</span>
+    </label>`;
+  });
+  const ascending = options.direction === "asc";
+  return `
+    <div class="list-tools" data-list-tools="${category}">
+      <div class="list-toolbar">
+        <label class="list-sort">Sort
+          <span class="select-wrap"><select data-list-sort>
+            ${Object.entries(config.sorts).map(([key, sort]) => `<option value="${key}"${options.sort === key ? " selected" : ""}>${sort.label}</option>`).join("")}
+          </select>${icon("chevrondown")}</span>
+        </label>
+        <button class="button secondary" type="button" data-list-direction aria-label="${ascending ? "Ascending" : "Descending"} order. Switch to ${ascending ? "descending" : "ascending"}">
+          <span aria-hidden="true">${ascending ? "↑" : "↓"}</span> ${ascending ? "Ascending" : "Descending"}
+        </button>
+        <button class="button secondary" type="button" data-toggle-list-filters aria-expanded="${expanded}" aria-controls="${panelId}">Filters${icon("chevrondown")}</button>
+        <p class="list-count" role="status">${resultCount} of ${entries.length} ${entries.length === 1 ? "entry" : "entries"}</p>
+      </div>
+      <div class="list-filter-panel" id="${panelId}"${expanded ? "" : " hidden"}>${fields.join("")}</div>
+      ${chips.length ? `<div class="active-list-filters" role="group" aria-label="Active filters">
+        <span>Active filters</span>
+        ${chips.map(({ key, value, label, group }) =>
+          `<button class="entry-tag" type="button" data-remove-list-filter="${key}" data-list-value="${escapeHtml(value)}" aria-label="Remove ${group} filter ${escapeHtml(label)}">${escapeHtml(label)}${icon("x")}</button>`).join("")}
+        <button class="button secondary" type="button" data-clear-list-filters>Clear all</button>
+      </div>` : ""}
+    </div>`;
+}
+
+export function categoryPage(category, allEntries, filter, savedOptions, filtersExpanded = false) {
   const details = sections[category];
   const entries = allEntries.filter((entry) => entry.category === category);
   const options = [["all", "All entries"], ...Object.entries(details.statuses)];
-  const visible = filter === "all" ? entries : entries.filter((entry) => entry.status === filter);
+  const preferences = listOptions[category] ? normalizeListOptions(category, entries, savedOptions) : null;
+  const status = preferences?.status ?? filter;
+  const visible = preferences ? sortAndFilterEntries(category, entries, preferences)
+    : status === "all" ? entries : entries.filter((entry) => entry.status === status);
   if (category === "projects") {
     visible.sort((a, b) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999"));
   }
-  let content = entries.length
-    ? emptyState("No entries with this status", details.icon, '<button class="button secondary" type="button" data-filter="all">Show all entries</button>')
-    : emptyCategory(category);
+  let content = emptyCategory(category);
+  if (entries.length) {
+    content = preferences
+      ? emptyState("No entries match these filters", details.icon, '<button class="button secondary" type="button" data-clear-list-filters>Clear filters</button>')
+      : emptyState("No entries with this status", details.icon, '<button class="button secondary" type="button" data-filter="all">Show all entries</button>');
+  }
   if (visible.length) {
     content = category === "projects" ? `<div class="project-list">${visible.map((entry) => projectRow(entry)).join("")}</div>`
       : `<div class="media-grid">${visible.map(category === "anime" ? animeCard : gameCard).join("")}</div>`;
@@ -213,8 +270,9 @@ export function categoryPage(category, allEntries, filter) {
       ${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
     </div></div>
     <div class="filters" aria-label="Filter by status">${options.map(([id, label]) =>
-      `<button class="filter${filter === id ? " selected" : ""}" type="button" aria-pressed="${filter === id}" data-filter="${id}">${label}</button>`
+      `<button class="filter${status === id ? " selected" : ""}" type="button" aria-pressed="${status === id}" data-filter="${id}">${label}</button>`
     ).join("")}</div>
+    ${preferences ? listToolbar(category, entries, preferences, visible.length, filtersExpanded) : ""}
     ${content}`;
 }
 

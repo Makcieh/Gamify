@@ -4,10 +4,12 @@ import { externalEntryId, normalizeTags, sections, tagKey, validateEntry } from 
 import { icon } from "./icons.js";
 import { importBatchSize, importedGames } from "./import-data.js";
 import { setupIntegrations } from "./integrations.js";
+import { listOptions, normalizeListOptions } from "./list-options.js";
 import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
 import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
 
 const storageKey = "gamify.entries.v1";
+const listOptionsKey = "gamify.list-options.v1";
 const main = document.querySelector("#main");
 const search = document.querySelector("#search");
 const editor = document.querySelector("#editor");
@@ -23,6 +25,7 @@ const headerAdd = document.querySelector(".header-add");
 let entries = [];
 let mode;
 let filter = "all";
+const savedListOptions = readListOptions();
 let editing = null;
 let editingTags = [];
 let busy = false;
@@ -47,6 +50,30 @@ document.querySelector(".skip-link").addEventListener("click", (event) => {
 function currentPage() {
   const page = location.hash.slice(1);
   return Object.hasOwn(sections, page) ? page : "dashboard";
+}
+
+function readListOptions() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(listOptionsKey));
+    if (saved && typeof saved === "object" && !Array.isArray(saved)) return saved;
+  } catch {
+    // Keep the default view when settings are unavailable.
+  }
+  return {};
+}
+
+function updateListOptions(change, focusSelector) {
+  const page = currentPage();
+  const categoryEntries = entries.filter(({ category }) => category === page);
+  const current = normalizeListOptions(page, categoryEntries, savedListOptions[page]);
+  savedListOptions[page] = change(current);
+  try {
+    localStorage.setItem(listOptionsKey, JSON.stringify(savedListOptions));
+  } catch {
+    // Keep the selected options for this visit.
+  }
+  render();
+  main.querySelector(focusSelector)?.focus();
 }
 
 function browserWorkspace() {
@@ -183,13 +210,16 @@ function render() {
   if (!mode) return;
   const page = currentPage();
   const query = search.value.trim();
+  const toolbar = main.querySelector("[data-list-tools]");
+  const filtersExpanded = toolbar?.dataset.listTools === page
+    && toolbar.querySelector("[data-toggle-list-filters]").getAttribute("aria-expanded") === "true";
   for (const link of document.querySelectorAll("[data-nav]")) {
     if (!query && link.dataset.nav === page) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   headerAdd.disabled = busy;
   main.innerHTML = query ? searchPage(entries, query)
-    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, filter);
+    : page === "dashboard" ? dashboard(entries) : categoryPage(page, entries, filter, savedListOptions[page], filtersExpanded);
 }
 
 async function initialize() {
@@ -483,6 +513,52 @@ const integrations = setupIntegrations({
   openManual: (trigger) => openEditor("anime", null, trigger),
 });
 
+main.addEventListener("change", ({ target }) => {
+  const config = listOptions[currentPage()];
+  if (!config) return;
+  if (target.matches("[data-list-sort]")) {
+    const sort = target.value;
+    if (Object.hasOwn(config.sorts, sort)) {
+      updateListOptions((current) => ({ ...current, sort, direction: config.sorts[sort].direction }), "[data-list-sort]");
+    }
+  }
+  if (!target.matches("[data-list-filter]")) return;
+  const { listFilter: key } = target.dataset;
+  const { value, checked, type } = target;
+  const focus = `[data-list-filter="${key}"]${type === "checkbox" ? `[value="${CSS.escape(value)}"]` : ""}`;
+  updateListOptions((current) => {
+    const previous = current.filters[key];
+    const selected = type !== "checkbox" ? value
+      : checked ? [...previous, value] : previous.filter((item) => item !== value);
+    return { ...current, filters: { ...current.filters, [key]: selected } };
+  }, focus);
+});
+
+main.addEventListener("click", ({ target }) => {
+  const button = target.closest("button");
+  if (!button || !listOptions[currentPage()]) return;
+  if (button.hasAttribute("data-toggle-list-filters")) {
+    const expanded = button.getAttribute("aria-expanded") === "true";
+    button.setAttribute("aria-expanded", String(!expanded));
+    document.getElementById(button.getAttribute("aria-controls")).hidden = expanded;
+  } else if (button.hasAttribute("data-list-direction")) {
+    updateListOptions((current) => ({ ...current, direction: current.direction === "asc" ? "desc" : "asc" }), "[data-list-direction]");
+  } else if (button.hasAttribute("data-clear-list-filters")) {
+    updateListOptions(({ sort, direction }) => ({ sort, direction, status: "all", filters: {} }), '[data-filter="all"]');
+  } else if (button.hasAttribute("data-remove-list-filter")) {
+    const { removeListFilter: key, listValue: value } = button.dataset;
+    if (key === "status") {
+      updateListOptions((current) => ({ ...current, status: "all" }), '[data-filter="all"]');
+    } else {
+      updateListOptions((current) => {
+        const filter = current.filters[key];
+        const selected = Array.isArray(filter) ? filter.filter((item) => item !== value) : "";
+        return { ...current, filters: { ...current.filters, [key]: selected } };
+      }, "[data-toggle-list-filters]");
+    }
+  }
+});
+
 document.addEventListener("click", async (event) => {
   const link = event.target.closest("[data-nav], .brand, .compact-brand, .section-link");
   if (link && search.value) {
@@ -492,9 +568,15 @@ document.addEventListener("click", async (event) => {
   }
   const pill = event.target.closest("[data-filter]");
   if (pill) {
-    filter = pill.dataset.filter;
-    render();
-    main.querySelector(`[data-filter="${filter}"]`)?.focus();
+    const status = pill.dataset.filter;
+    const focus = `[data-filter="${status}"]`;
+    if (listOptions[currentPage()]) {
+      updateListOptions((current) => ({ ...current, status }), focus);
+    } else {
+      filter = status;
+      render();
+      main.querySelector(focus)?.focus();
+    }
   }
   const button = event.target.closest("[data-action]");
   if (!button || busy) return;
