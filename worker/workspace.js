@@ -35,6 +35,29 @@ export async function restoreEntry(request, db) {
   return json(entry, 201);
 }
 
+export function entryBatches(db, entries, sql) {
+  const batches = [];
+  for (let start = 0; start < entries.length; start += 100) {
+    batches.push(db.prepare(sql).bind(JSON.stringify(entries.slice(start, start + 100))));
+  }
+  return batches;
+}
+
+export const insertEntryBatch = "INSERT INTO entries (id, data) SELECT json_extract(value, '$.id'), json_remove(value, '$.id') FROM json_each(?)";
+
+export async function writeWorkspace(db, revision, statements, conflictMessage) {
+  // The NOT NULL constraint makes a stale revision roll back the entire batch.
+  const guard = db.prepare("UPDATE workspace SET revision = CASE WHEN revision = ? THEN revision + 1 END WHERE id = 1").bind(revision);
+  try {
+    await db.batch([guard, ...statements]);
+  } catch (error) {
+    if (String(error.message).includes("NOT NULL constraint failed: workspace.revision")) {
+      throw new RequestError(409, conflictMessage);
+    }
+    throw error;
+  }
+}
+
 export async function importWorkspace(request, db) {
   const { backup: raw, revision, mode } = await readJson(request, backupMaxSize) || {};
   if (!Number.isSafeInteger(revision) || revision < 0 || !["merge", "replace"].includes(mode)) {
@@ -47,26 +70,15 @@ export async function importWorkspace(request, db) {
     throw new RequestError(400, error.message);
   }
   const current = await readWorkspace(db);
-  if (current.revision !== revision) throw new RequestError(409, "The workspace changed. Review the backup again.");
+  const conflict = "The workspace changed. Review the backup again.";
+  if (current.revision !== revision) throw new RequestError(409, conflict);
   const next = prepareBackupImport(current, backup, mode);
   const entries = (mode === "replace" ? next.entries : next.entries.slice(0, next.entries.length - current.entries.length)).toReversed();
-  // A mismatched revision violates NOT NULL, which rolls back the entire batch.
   const statements = [db.prepare(
-    "UPDATE workspace SET revision = CASE WHEN revision = ? THEN revision + 1 END, saved_lists = ? WHERE id = 1",
-  ).bind(revision, JSON.stringify(next.savedLists))];
+    "UPDATE workspace SET saved_lists = ? WHERE id = 1",
+  ).bind(JSON.stringify(next.savedLists))];
   if (mode === "replace") statements.push(db.prepare("DELETE FROM entries"));
-  for (let start = 0; start < entries.length; start += 100) {
-    statements.push(db.prepare(
-      "INSERT INTO entries (id, data) SELECT json_extract(value, '$.id'), json_remove(value, '$.id') FROM json_each(?)",
-    ).bind(JSON.stringify(entries.slice(start, start + 100))));
-  }
-  try {
-    await db.batch(statements);
-  } catch (error) {
-    if (String(error.message).includes("NOT NULL constraint failed: workspace.revision")) {
-      throw new RequestError(409, "The workspace changed. Review the backup again.");
-    }
-    throw error;
-  }
+  statements.push(...entryBatches(db, entries, insertEntryBatch));
+  await writeWorkspace(db, revision, statements, conflict);
   return json({ mode: "cloud", ...await readWorkspace(db) });
 }

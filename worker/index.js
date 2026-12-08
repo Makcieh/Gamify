@@ -3,6 +3,7 @@ import { importBatchSize, importedGames } from "../public/import-data.js";
 import { animeSearch, steamLibrary } from "./catalogs.js";
 import { json, readJson, RequestError } from "./http.js";
 import { malRoute } from "./mal.js";
+import { syncSteam } from "./steam-sync.js";
 import { importWorkspace, readWorkspace, restoreEntry } from "./workspace.js";
 
 async function entriesRoute(request, env, id) {
@@ -32,7 +33,10 @@ async function entriesRoute(request, env, id) {
   }
 
   const row = await env.DB.prepare(
-    "UPDATE entries SET data = json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data",
+    `UPDATE entries SET data = json_patch(
+      json_set(?, '$.external', json_extract(data, '$.external'), '$.art', json_extract(data, '$.art')),
+      json_object('steamAppId', json_extract(data, '$.steamAppId'), 'lastPlayedAt', json_extract(data, '$.lastPlayedAt'))
+    ) WHERE id = ? AND json_extract(data, '$.category') = ? RETURNING data`,
   ).bind(JSON.stringify(entry), id, entry.category).first();
   if (!row) throw new RequestError(404, "Entry not found in this category.");
   return json({ ...JSON.parse(row.data), id });
@@ -69,7 +73,14 @@ export default {
       const entries = /^\/api\/entries(?:\/([a-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (entries) return await entriesRoute(request, env, entries[1]);
       if (url.pathname === "/api/anime/search" && method === "GET") return await animeSearch(url);
-      if (url.pathname === "/api/steam" && method === "POST") return await steamLibrary(env);
+      if (url.pathname === "/api/steam" && method === "POST") {
+        const body = request.headers.has("Content-Type") ? await readJson(request, 1000) : undefined;
+        return await steamLibrary(env, body?.account);
+      }
+      if (url.pathname === "/api/steam/sync" && method === "POST") {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        return await syncSteam(request, env.DB);
+      }
       if (url.pathname === "/api/import/games" && method === "POST") return await importRoute(request, env);
       if (method === "POST" && ["/api/workspace/import", "/api/workspace/restore"].includes(url.pathname)) {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");

@@ -272,6 +272,10 @@ button.entry-tag { cursor: pointer; min-height: 28px; }
   background: #12141f; color: var(--text); border: 1px solid #383b50; border-radius: 7px;
 }
 .file-label { display: grid; gap: 6px; }
+#steam-import > .button { justify-self: start; }
+.steam-sync-review { display: grid; gap: 8px; padding: 11px; border: 1px solid var(--line); border-radius: 8px; }
+.steam-sync-review strong { color: var(--text); }
+.steam-sync-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .file-label input::file-selector-button {
   color: var(--text); background: var(--surface-hover); border: 0; border-radius: 4px; padding: 4px 7px; margin-right: 8px;
 }

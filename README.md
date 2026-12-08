@@ -20,15 +20,17 @@ Browser upgrades carry forward existing entries and save the versioned format on
 
 ### Steam
 
-1. Get a [Steam Web API key](https://steamcommunity.com/dev/apikey) and the account’s 17-digit SteamID64. The account’s **Game Details** settings control what the API can read. [Steam library API](https://partner.steamgames.com/doc/webapi/IPlayerService/#GetOwnedGames)
-2. For local development, add the following to an untracked `.dev.vars` file and restart the preview. In production, protect the Worker with Cloudflare Access first. Then add `STEAM_API_KEY` as a Worker secret and `STEAM_ID` as a Worker variable. Use the Cloudflare dashboard under **Settings → Variables and Secrets**. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+1. Get a [Steam Web API key](https://steamcommunity.com/dev/apikey). To share a library with the API, go to **Steam Profile → Edit Profile → Privacy Settings** and set **Game details** to **Public**. [Steam library API](https://partner.steamgames.com/doc/webapi/IPlayerService/#GetOwnedGames)
+2. For local development, add the following to an untracked `.dev.vars` file and restart the preview. Set `STEAM_ID` if you want a default account. In production, protect the Worker with Cloudflare Access first, then configure `STEAM_API_KEY` as a Worker secret and the optional `STEAM_ID` as a Worker variable under **Settings → Variables and Secrets**. [Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
    ```dotenv
    STEAM_ID=YOUR_17_DIGIT_ID
    STEAM_API_KEY=YOUR_STEAM_WEB_API_KEY
    ```
 
-3. Open **Game Library → Import games → Sync Steam**. Run it again when you want fresh playtime. Games are matched by Steam App ID, and the refresh only changes hours reported by Steam.
+3. Open **Game Library → Import games** and enter a **17-digit SteamID64** or a **Steam Community profile URL**, such as a custom URL ending in `/id/yourname`. Leave the field blank to use the server account. Click **Preview Steam sync**, review the new, updated, and unchanged counts, then choose **Confirm sync** or **Cancel**. Games are matched by Steam App ID. Re-sync refreshes playtime, last played, and artwork from Steam while preserving your saved titles, notes, tags, statuses, and other edits.
+
+Existing D1 workspaces should apply migration `0004_steam_metadata.sql` before deploying this update.
 
 ### Playnite
 

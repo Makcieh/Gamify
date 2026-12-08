@@ -1,5 +1,5 @@
 import { icon } from "./icons.js";
-import { artNames, sections } from "./entries.js";
+import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl } from "./entries.js";
 import {
   animeProgress, episodesWatched, episodeTotal, gameHours, listOptions,
   normalizeListOptions, projectDueDate, projectProgress, sortAndFilterEntries,
@@ -18,6 +18,7 @@ function statusPill(entry) {
 
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const shortDate = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+const playedDate = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const pageCopy = {
   games: "Keep track of what you’re playing and what’s next.",
   anime: "Track your episodes and pick up where you left off.",
@@ -39,12 +40,17 @@ function sectionLink(category, label = "View all") {
 
 function artwork(entry) {
   if (artNames.has(entry.art)) return `<img src="/art/${entry.art}.jpg" alt="" draggable="false">`;
-  if (entry.external?.cover) return `<img class="catalog-cover" src="${escapeHtml(entry.external.cover)}" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer">`;
   const placeholder = `<span class="art-placeholder" aria-hidden="true">${icon(sections[entry.category].icon)}</span>`;
-  if (entry.category === "games" && entry.external?.source === "steam" && /^\d{1,10}$/.test(entry.external.id)) {
-    const cover = `https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/${entry.external.id}/header.jpg`;
-    return `${placeholder}<img class="steam-cover" src="${cover}" alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer">`;
+  const appId = steamAppId(entry);
+  if (appId) {
+    const cover = steamCoverUrl(appId, "header.jpg");
+    const capsule = entry.external?.cover;
+    const prefix = `${steamArtBase}${appId}/`;
+    const fallback = typeof capsule === "string" && capsule !== cover && capsule.startsWith(prefix)
+      && steamCoverUrl(appId, capsule.slice(prefix.length));
+    return `${placeholder}<img class="steam-cover" src="${cover}"${fallback ? ` data-steam-fallback="${escapeHtml(fallback)}"` : ""} alt="" loading="lazy" decoding="async" draggable="false" referrerpolicy="no-referrer">`;
   }
+  if (entry.external?.cover) return `<img class="catalog-cover" src="${escapeHtml(entry.external.cover)}" alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer">`;
   return placeholder;
 }
 
@@ -71,6 +77,7 @@ function entryTags(entry) {
 
 function gameCard(entry) {
   const hours = gameHours(entry);
+  const lastPlayed = Date.parse(entry.lastPlayedAt);
   return `
     <article class="media-card game-card">
       ${openButton(entry, `${artwork(entry)}<span class="cover-edit">${icon("edit")}</span>`, "media-cover", `Edit ${entry.title}`)}
@@ -80,6 +87,7 @@ function gameCard(entry) {
           ${statusPill(entry)}
         </div>
         <div class="media-meta"><span>${escapeHtml(entry.platform || "Platform unspecified")}</span><span>${icon("clock")}${hours === null ? "Playtime unknown" : `${number.format(hours)} h played`}</span></div>
+        ${Number.isFinite(lastPlayed) ? `<div class="media-meta">Last played <time datetime="${escapeHtml(entry.lastPlayedAt)}">${playedDate.format(lastPlayed)}</time></div>` : ""}
         ${entryTags(entry)}
       </div>
     </article>`;

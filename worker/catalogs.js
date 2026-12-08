@@ -1,5 +1,5 @@
 import { json, RequestError } from "./http.js";
-import { validateEntry } from "../public/entries.js";
+import { steamCoverUrl, validateEntry } from "../public/entries.js";
 
 const timeout = () => AbortSignal.timeout(10000);
 
@@ -43,32 +43,76 @@ export async function animeSearch(url) {
   return json({ anime });
 }
 
-export async function steamLibrary(env) {
-  if (!env.STEAM_API_KEY || !/^\d{17}$/.test(env.STEAM_ID || "")) {
-    throw new RequestError(503, "Set STEAM_API_KEY and STEAM_ID on the server to connect Steam.");
+const steamApi = "https://api.steampowered.com";
+const steamIdPattern = /^[1-9]\d{16}$/;
+const steamAccessDenied = "Steam denied access. Check that STEAM_API_KEY is an active Steam Web API key.";
+const steamPrivacyHelp = "Steam did not share this library. Verify the profile, then open Steam Profile → Edit Profile → Privacy Settings and set Game details to Public.";
+
+function parseSteamAccount(value) {
+  if (typeof value !== "string") return;
+  const account = value.trim();
+  if (steamIdPattern.test(account)) return { id: account };
+  let url;
+  try {
+    url = new URL(/^(?:www\.)?steamcommunity\.com\//i.test(account) ? `https://${account}` : account);
+  } catch {
+    return;
   }
-  const endpoint = new URL("https://api.steampowered.com/IPlayerService/GetOwnedGames/v1/");
+  if (!["https:", "http:"].includes(url.protocol) || !["steamcommunity.com", "www.steamcommunity.com"].includes(url.hostname)
+    || url.username || url.password || url.port) return;
+  const profile = /^\/profiles\/([1-9]\d{16})\/?$/.exec(url.pathname);
+  if (profile) return { id: profile[1] };
+  const vanity = /^\/id\/([a-z0-9_-]{1,64})\/?$/i.exec(url.pathname);
+  if (vanity) return { vanity: vanity[1] };
+}
+
+async function resolveSteamAccount(env, account) {
+  const input = account === undefined || (typeof account === "string" && !account.trim()) ? env.STEAM_ID : account;
+  const parsed = parseSteamAccount(input);
+  if (!parsed) throw new RequestError(400, "Enter a 17-digit SteamID64 or a Steam Community profile URL.");
+  if (parsed.id) return parsed.id;
+  const endpoint = new URL("/ISteamUser/ResolveVanityURL/v1/", steamApi);
+  endpoint.search = new URLSearchParams({ key: env.STEAM_API_KEY, vanityurl: parsed.vanity });
+  const { response } = await providerJson(endpoint, "Steam", { accessDeniedMessage: steamAccessDenied }) || {};
+  if (response?.success !== 1 || typeof response.steamid !== "string" || !steamIdPattern.test(response.steamid)) {
+    throw new RequestError(404, "Steam couldn’t find that profile URL. Check the URL or enter its SteamID64.");
+  }
+  return response.steamid;
+}
+
+export async function steamLibrary(env, account) {
+  if (!env.STEAM_API_KEY) throw new RequestError(503, "Set STEAM_API_KEY on the server to connect Steam.");
+  const id = await resolveSteamAccount(env, account);
+  const endpoint = new URL("/IPlayerService/GetOwnedGames/v1/", steamApi);
   endpoint.search = new URLSearchParams({
     key: env.STEAM_API_KEY,
-    input_json: `{"steamid":${env.STEAM_ID},"include_appinfo":true,"include_played_free_games":true}`,
+    input_json: `{"steamid":${id},"include_appinfo":true,"include_extended_appinfo":true,"include_played_free_games":true}`,
   });
   const { response } = await providerJson(endpoint, "Steam", {
-    accessDeniedMessage: "Steam denied access. Check that STEAM_API_KEY is an active Steam Web API key and that Steam shares this account's Game Details.",
-  });
+    accessDeniedMessage: steamAccessDenied,
+  }) || {};
   if (!Array.isArray(response?.games)) {
     if (response?.game_count === 0) return json({ games: [] });
-    throw new RequestError(422, "Steam did not share this library. Check the Steam ID and Game Details privacy settings.");
+    if (response && Object.keys(response).length === 0) throw new RequestError(422, steamPrivacyHelp);
+    throw new RequestError(502, "Steam returned an unreadable library.");
   }
   const games = [];
   for (const game of response.games) {
+    if (!game || !Number.isInteger(game.appid) || game.appid <= 0) continue;
     const played = game.playtime_forever;
     const refreshHours = Number.isFinite(played) && played >= 0;
+    const appId = String(game.appid);
+    const lastPlayed = game.rtime_last_played;
     const { entry } = validateEntry({
-      category: "games", platform: "Steam", status: "backlog", title: game.name?.slice(0, 100),
+      category: "games", platform: "Steam", status: "backlog",
+      title: typeof game.name === "string" && game.name.trim() ? game.name.trim().slice(0, 100) : `Steam App ${appId}`,
       hours: refreshHours ? Math.min(played / 60, 100000) : 0,
-      external: { source: "steam", id: String(game.appid) },
+      lastPlayedAt: Number.isInteger(lastPlayed) && lastPlayed > 0 && lastPlayed <= 0xffffffff
+        ? new Date(lastPlayed * 1000).toISOString() : undefined,
+      external: { source: "steam", id: appId, cover: steamCoverUrl(appId, game.capsule_filename) },
     });
     if (entry) games.push({ ...entry, refreshHours });
   }
+  if (response.games.length && !games.length) throw new RequestError(502, "Steam returned an unreadable library.");
   return json({ games });
 }

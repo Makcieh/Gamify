@@ -1,26 +1,29 @@
-import { externalEntryId, validateEntry } from "./entries.js";
+import { externalEntryId, steamAppId, validateEntry } from "./entries.js";
 
-export const schemaVersion = 2;
+export const schemaVersion = 3;
 export const backupMaxSize = 10_000_000;
 const recordId = /^[a-z0-9-]{1,64}$/;
 
 export function migrateWorkspace(source) {
   const data = Array.isArray(source) ? { schemaVersion: 1, entries: source } : source;
-  if (data?.schemaVersion !== 1 && data?.schemaVersion !== schemaVersion) {
+  if (![1, 2, schemaVersion].includes(data?.schemaVersion)) {
     throw new Error("This workspace uses an unsupported schema version.");
   }
-  if (!Array.isArray(data.entries) || ((data.schemaVersion === schemaVersion || data.savedLists !== undefined) && !Array.isArray(data.savedLists))) {
+  if (!Array.isArray(data.entries) || ((data.schemaVersion >= 2 || data.savedLists !== undefined) && !Array.isArray(data.savedLists))) {
     throw new Error("The workspace must contain entries and saved lists.");
   }
   if (data.revision !== undefined && (!Number.isSafeInteger(data.revision) || data.revision < 0)) {
     throw new Error("The workspace has an invalid revision.");
   }
-  return {
-    schemaVersion,
-    entries: data.schemaVersion === 1 ? data.entries.map((entry) => ({ ...entry, tags: entry?.tags ?? [] })) : data.entries,
-    savedLists: data.savedLists ?? [],
-    revision: data.revision ?? 0,
-  };
+  let entries = data.entries;
+  if (data.schemaVersion === 1) entries = entries.map((entry) => ({ ...entry, tags: entry?.tags ?? [] }));
+  if (data.schemaVersion < 3) {
+    entries = entries.map((entry) => {
+      const appId = steamAppId(entry);
+      return appId ? { ...entry, steamAppId: appId } : entry;
+    });
+  }
+  return { schemaVersion, entries, savedLists: data.savedLists ?? [], revision: data.revision ?? 0 };
 }
 
 export function validateWorkspaceEntry(record) {

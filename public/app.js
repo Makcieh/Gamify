@@ -5,6 +5,7 @@ import { icon } from "./icons.js";
 import { importBatchSize, importedGames } from "./import-data.js";
 import { setupIntegrations } from "./integrations.js";
 import { listOptions, normalizeListOptions } from "./list-options.js";
+import { applySteamSync, prepareSteamSync } from "./steam-sync.js";
 import { categoryPage, dashboard, escapeHtml, searchPage } from "./views.js";
 import { migrateWorkspace, prepareBackupImport } from "./workspace-data.js";
 
@@ -37,7 +38,14 @@ for (const element of document.querySelectorAll("[data-icon]")) {
 }
 
 main.addEventListener("error", ({ target }) => {
-  if (target.matches("img.steam-cover")) target.remove();
+  if (!target.matches("img.steam-cover")) return;
+  const { steamFallback } = target.dataset;
+  if (steamFallback) {
+    delete target.dataset.steamFallback;
+    target.src = steamFallback;
+  } else {
+    target.remove();
+  }
 }, true);
 
 document.querySelector(".skip-link").addEventListener("click", (event) => {
@@ -198,6 +206,27 @@ async function importGames(records) {
   return games.length;
 }
 
+async function getWorkspace() {
+  return mode === "cloud" ? migrateWorkspace(await request()) : browserWorkspace();
+}
+
+async function confirmSteamSync(games, preview) {
+  if (mode === "cloud") {
+    entries = (await api("/steam/sync", jsonPost({ games, revision: preview.revision }))).entries;
+  } else {
+    await updateBrowserWorkspace((current) => {
+      if (JSON.stringify(current) !== JSON.stringify(preview)) {
+        const error = new Error("The library changed. Review the updated Steam preview.");
+        error.status = 409;
+        throw error;
+      }
+      const plan = prepareSteamSync(games, current.entries);
+      return { ...current, entries: applySteamSync(current.entries, plan) };
+    });
+  }
+  render();
+}
+
 async function addAnime(item) {
   const { entry, error } = validateEntry(item);
   if (error) throw new Error(error);
@@ -241,7 +270,7 @@ async function initialize() {
 
 const openBackup = setupBackupDialog({
   notify,
-  getWorkspace: async () => mode === "cloud" ? migrateWorkspace(await request()) : browserWorkspace(),
+  getWorkspace,
   async importBackup(backup, strategy, preview) {
     if (mode === "cloud") {
       entries = (await api("/workspace/import", jsonPost({ backup, mode: strategy, revision: preview.revision }))).entries;
@@ -507,7 +536,7 @@ async function sendToMyAnimeList() {
 }
 
 const integrations = setupIntegrations({
-  api, importGames, addAnime,
+  api, importGames, getWorkspace, confirmSteamSync, addAnime,
   hasAnime: (id) => entries.some((entry) => entry.id === id),
   openManual: (trigger) => openEditor("anime", null, trigger),
 });

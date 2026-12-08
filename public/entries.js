@@ -17,6 +17,8 @@ export const sections = {
 };
 
 export const artNames = new Set(["astral", "ember", "neon", "skybound", "midnight"]);
+export const steamArtBase = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/";
+const steamAppIdPattern = /^\d{1,10}$/;
 
 export function tagKey(tag) {
   return tag.normalize("NFKC").toLowerCase();
@@ -46,10 +48,28 @@ export function externalEntryId(external) {
   return external ? `${external.source}-${external.id}` : undefined;
 }
 
+export function steamAppId(entry) {
+  if (entry?.category !== "games") return;
+  const id = entry.external?.source === "steam" ? entry.external.id : entry.steamAppId;
+  if (typeof id === "string" && steamAppIdPattern.test(id)) return String(Number(id));
+}
+
+export function steamCoverUrl(id, filename) {
+  if (typeof filename === "string" && /^(?:[a-f0-9]{40}\/)?[a-z0-9_-]+\.(?:jpg|jpeg|webp|png)$/i.test(filename)) {
+    return `${steamArtBase}${id}/${filename}`;
+  }
+}
+
 function externalDetails(value, category) {
   if (!value || typeof value.id !== "string") return;
-  if (category === "games" && value.source === "steam" && /^\d{1,10}$/.test(value.id)) {
-    return { source: "steam", id: value.id };
+  if (category === "games" && value.source === "steam" && steamAppIdPattern.test(value.id)) {
+    const details = { source: "steam", id: value.id };
+    const canonicalId = String(Number(value.id));
+    const prefix = `${steamArtBase}${canonicalId}/`;
+    if (typeof value.cover === "string" && value.cover.startsWith(prefix) && steamCoverUrl(canonicalId, value.cover.slice(prefix.length))) {
+      details.cover = value.cover;
+    }
+    return details;
   }
   if (category === "games" && value.source === "playnite" && /^[a-z0-9-]{1,48}$/.test(value.id)) {
     return { source: "playnite", id: value.id };
@@ -87,6 +107,15 @@ export function validateEntry(input) {
     const platform = typeof input.platform === "string" ? input.platform.trim() : "";
     if (platform.length > 50) return { error: "Keep the platform under 51 characters." };
     if (!Number.isFinite(hours) || hours < 0 || hours > 100000) return { error: "Enter valid hours played." };
+    const appId = steamAppId({ category, external });
+    if (appId) {
+      entry.steamAppId = appId;
+      const { lastPlayedAt } = input;
+      if (typeof lastPlayedAt === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(lastPlayedAt)
+        && Number.isFinite(Date.parse(lastPlayedAt)) && new Date(lastPlayedAt).toISOString() === lastPlayedAt) {
+        entry.lastPlayedAt = lastPlayedAt;
+      }
+    }
     return { entry: { ...entry, platform, hours } };
   }
   if (category === "anime") {

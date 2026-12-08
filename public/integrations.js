@@ -1,9 +1,10 @@
 import { externalEntryId } from "./entries.js";
 import { icon } from "./icons.js";
 import { parsePlaynite } from "./import-data.js";
+import { prepareSteamSync } from "./steam-sync.js";
 import { escapeHtml } from "./views.js";
 
-export function setupIntegrations({ api, importGames, addAnime, hasAnime, openManual }) {
+export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addAnime, hasAnime, openManual }) {
   const dialog = document.querySelector("#integration");
   const title = document.querySelector("#integration-title");
   const content = document.querySelector("#integration-content");
@@ -11,6 +12,7 @@ export function setupIntegrations({ api, importGames, addAnime, hasAnime, openMa
   let trigger;
   let pending = false;
   let results = [];
+  let steamPreview;
 
   function showMessage(text = "", error = false) {
     message.hidden = !text;
@@ -49,11 +51,16 @@ export function setupIntegrations({ api, importGames, addAnime, hasAnime, openMa
   }
 
   function games(source) {
+    steamPreview = undefined;
     show("Import games", `
       <section class="integration-block">
         <h3>Steam</h3>
-        <p>Import your library and refresh hours played from the Steam account configured on your server.</p>
-        <button class="button primary" type="button" data-int-action="steam">Sync Steam</button>
+        <form id="steam-import" class="integration-search">
+          <label for="steam-account">SteamID64 or Steam profile URL</label>
+          <input id="steam-account" name="account" type="text" maxlength="160" autocomplete="off" placeholder="Leave blank to use the server account">
+          <button class="button primary" type="submit">Preview Steam sync</button>
+        </form>
+        <div class="steam-sync-review" id="steam-sync-review" hidden></div>
       </section>
       <form id="playnite-import" class="integration-block">
         <h3>Playnite CSV</h3>
@@ -61,6 +68,31 @@ export function setupIntegrations({ api, importGames, addAnime, hasAnime, openMa
         <label class="file-label">Playnite export<input name="file" type="file" accept=".csv,text/csv" required></label>
         <button class="button secondary" type="submit">Import CSV</button>
       </form>`, source);
+  }
+
+  function clearSteamReview() {
+    steamPreview = undefined;
+    const review = content.querySelector("#steam-sync-review");
+    if (review) {
+      review.hidden = true;
+      review.replaceChildren();
+    }
+  }
+
+  function showSteamReview(games, workspace) {
+    const { added, updated, unchanged } = prepareSteamSync(games, workspace.entries);
+    const changes = added.length + updated.length;
+    const review = content.querySelector("#steam-sync-review");
+    steamPreview = { games, workspace, added: added.length, updated: updated.length };
+    review.innerHTML = `
+      <p role="status"><strong>${added.length} new, ${updated.length} updated, ${unchanged} unchanged</strong></p>
+      <p>${changes ? "Updates refresh playtime, last played, and Steam artwork." : "There are no changes to save."}</p>
+      <div class="steam-sync-actions">
+        <button class="button secondary" type="button" data-int-action="steam-cancel">Cancel</button>
+        <button class="button primary" type="button" data-int-action="steam-confirm"${changes ? "" : " disabled"}>Confirm sync</button>
+      </div>`;
+    review.hidden = false;
+    review.querySelector(changes ? "[data-int-action=steam-confirm]" : "[data-int-action=steam-cancel]").focus();
   }
 
   function anime(source) {
@@ -134,13 +166,30 @@ export function setupIntegrations({ api, importGames, addAnime, hasAnime, openMa
         results = response.anime;
         animeResults();
       }, "Searching…");
+    } else if (event.target.id === "steam-import") {
+      const account = data.get("account").trim();
+      void perform(async () => {
+        clearSteamReview();
+        const [{ games }, workspace] = await Promise.all([
+          api("/steam", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account }),
+          }),
+          getWorkspace(),
+        ]);
+        showSteamReview(games, workspace);
+      }, "Checking your Steam library…");
     } else if (event.target.id === "playnite-import") {
       const file = data.get("file");
       void perform(async () => {
         if (file.size > 10_000_000) throw new Error("Choose a CSV file smaller than 10 MB.");
         await importLibrary(await parsePlaynite(await file.text()));
+        clearSteamReview();
       }, "Importing Playnite games…");
     }
+  });
+
+  dialog.addEventListener("input", ({ target }) => {
+    if (target.id === "steam-account") clearSteamReview();
   });
 
   dialog.addEventListener("click", (event) => {
@@ -156,8 +205,29 @@ export function setupIntegrations({ api, importGames, addAnime, hasAnime, openMa
         openManual(previousTrigger);
         break;
       }
-      case "steam":
-        void perform(async () => importLibrary((await api("/steam", { method: "POST" })).games), "Syncing Steam…");
+      case "steam-cancel":
+        clearSteamReview();
+        showMessage();
+        content.querySelector("#steam-import button").focus();
+        break;
+      case "steam-confirm":
+        if (!steamPreview) break;
+        void perform(async () => {
+          const { games, workspace, added, updated } = steamPreview;
+          try {
+            await confirmSteamSync(games, workspace);
+          } catch (error) {
+            if (error.status === 409) {
+              clearSteamReview();
+              showSteamReview(games, await getWorkspace());
+            }
+            throw error;
+          }
+          clearSteamReview();
+          showMessage(`Steam sync complete. ${added} added, ${updated} updated.`);
+        }, "Saving Steam changes…").then(() => {
+          if (!steamPreview && dialog.open) content.querySelector("#steam-import button").focus();
+        });
         break;
       case "select-anime": {
         const item = results[Number(button.dataset.index)];
