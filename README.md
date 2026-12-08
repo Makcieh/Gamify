@@ -38,17 +38,18 @@ Under **Anime Watchlist → MyAnimeList**, choose **Connect MyAnimeList**. Open 
 
 ## Deploy to Cloudflare Workers
 
-1. Install Wrangler and sign in to your Cloudflare account.
+1. In the project folder, install the locked dependencies, sign in to Cloudflare, and deploy the Worker. On Windows PowerShell, use the following commands.
 
    ```powershell
-   npm install
-   npx wrangler login
-   npm run deploy
+   npm.cmd ci
+   npx.cmd wrangler login
+   npm.cmd run deploy -- --dry-run
+   npm.cmd run deploy
    ```
 
-   Wrangler prints your Worker URL. The initial deployment uses the same browser storage as the local preview. [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)
+   Wrangler prints your Worker URL. The first deployment uses browser storage scoped to that URL. Entries saved on localhost stay accessible at localhost. Continue developing locally and run the deploy command again when changes are ready. [Cloudflare Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)
 
-2. For private use, protect the app and its API with Cloudflare Access. In **Workers & Pages → your Worker → Access**, protect **All traffic** and allow your email address. Verify that a private browser window prompts for sign-in on both the homepage and `/api/entries`. [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker)
+2. For private use, protect the app and its API with Cloudflare Access. In **Workers & Pages → your Worker → Access**, protect **All traffic** and allow your email address. Verify that a private browser window prompts for sign-in on both the homepage and `/api/entries`. Then add your Steam settings under **Settings → Variables and Secrets**. Use **Secret** for `STEAM_API_KEY` and **Text** for `STEAM_ID`. Wrangler preserves dashboard variables on subsequent deploys. [Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/#protect-one-worker) · [Wrangler configuration](https://developers.cloudflare.com/workers/wrangler/configuration/)
 
 3. To sync entries across devices, create a D1 database.
 
