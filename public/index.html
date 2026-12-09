@@ -71,6 +71,22 @@
       </div>
     </div>
 
+    <dialog id="collection-editor" aria-labelledby="collection-title">
+      <form><fieldset>
+        <div class="dialog-header"><h2 id="collection-title">New collection</h2></div>
+        <div class="dialog-fields">
+          <label>Collection name<input name="collectionName" maxlength="80" required></label>
+          <label>Find games in your library<input name="gameSearch" type="search"></label>
+          <div class="collection-members" role="group" aria-label="Games in this collection"></div>
+          <p class="collection-empty">No games to show.</p>
+          <p class="form-error" role="alert"></p>
+        </div>
+        <div class="dialog-actions"><button type="button" class="button danger" data-delete-collection>Delete</button>
+          <div class="dialog-save"><button type="button" class="button secondary" data-cancel-collection>Cancel</button>
+            <button type="submit" class="button primary">Save collection</button></div>
+        </div>
+      </fieldset></form>
+    </dialog>
     <dialog id="entry-preview" class="entry-preview" aria-labelledby="entry-preview-title">
       <div id="entry-preview-content"></div>
       <p id="entry-preview-message" class="entry-preview-message" role="status" hidden></p>

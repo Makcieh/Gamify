@@ -9,6 +9,9 @@ import { setupCloudSyncUi } from "./cloud-sync-ui.js";
 import { sameValue } from "./cloud-workspace.js";
 import { animeSeasons, externalEntryId, normalizeTags, releaseWeekdays, saveProject, sections, tagKey, validateEntry } from "./entries.js";
 import { setupGamePicker } from "./game-picker.js";
+import { loadGameArtwork } from "./game-catalog.js";
+import { changeCollection, isCollection } from "./game-collections.js";
+import { setupCollectionEditor } from "./collection-editor.js";
 import { localDate, recordsGameActivity } from "./game-tracking.js";
 import { icon } from "./icons.js";
 import { importBatchSize, importedGames } from "./import-data.js";
@@ -44,6 +47,13 @@ const headerAdd = document.querySelector(".header-add");
 const navCounts = document.querySelectorAll("[data-nav-count]");
 const airingResults = new Map();
 let entries = [];
+let savedLists = [];
+let collectionId = "";
+function useWorkspace(workspace) {
+  entries = workspace?.entries ?? [];
+  savedLists = workspace?.savedLists ?? [];
+  if (!savedLists.some(list => list.id === collectionId && isCollection(list))) collectionId = "";
+}
 let dashboardName = "";
 let mode;
 const deviceWorkspace = createBrowserWorkspace();
@@ -68,6 +78,8 @@ for (const element of document.querySelectorAll("[data-icon]")) {
 
 function recoverCover({ target }) {
   if (target.matches("img.catalog-cover")) {
+    const credit = target.parentElement?.querySelector("[data-art-credit]");
+    if (credit) credit.hidden = true;
     target.remove();
     return;
   }
@@ -128,7 +140,7 @@ async function updateWorkspace(change, options) {
   const generation = scope;
   const next = await (cloudWorkspace || deviceWorkspace).transact(change, options);
   if (generation !== scope) throw new Error("The active workspace changed.");
-  if (next) entries = next.entries;
+  if (next) useWorkspace(next);
   return next;
 }
 
@@ -331,7 +343,7 @@ async function confirmMalImport(records, preview) {
   return result;
 }
 
-async function addAnime(item) {
+async function addCatalogEntry(item) {
   const { entry, error } = validateEntry(item);
   if (error) throw new Error(error);
   await persist(null, entry);
@@ -382,7 +394,8 @@ function render() {
   }
   main.innerHTML = query ? searchPage(entries, query)
     : page === "dashboard" ? dashboard(entries, new Date(), dashboardName)
-      : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults, expandedCards);
+      : categoryPage(page, entries, savedListOptions[page], filtersExpanded, airingResults, expandedCards, savedLists, collectionId);
+  loadGameArtwork(main);
 }
 
 let activeAccount;
@@ -410,7 +423,7 @@ async function initialize() {
       const data = await getLegacyWorkspace();
       if (generation !== scope) return;
       if (data) {
-        entries = data.entries;
+        useWorkspace(data);
         mode = "cloud";
         preferenceKey = `${listOptionsKey}:d1:${activeAccount.userId}`;
         savedListOptions = readListOptions();
@@ -421,7 +434,7 @@ async function initialize() {
       openCloudWorkspace(activeAccount);
       return;
     }
-    entries = deviceWorkspace.read().entries;
+    useWorkspace(deviceWorkspace.read());
     mode = "browser";
     storageLabel.textContent = "Saved on this device";
     render();
@@ -442,7 +455,7 @@ const openBackup = setupBackupDialog({
   planBackup: (current, backup, strategy) => prepareBackupImport(current, backup, strategy, Boolean(cloudWorkspace)),
   async importBackup(backup, strategy, preview) {
     if (mode === "cloud") {
-      entries = (await api("/workspace/import", jsonPost({ backup, mode: strategy, revision: preview.revision }))).entries;
+      useWorkspace(await api("/workspace/import", jsonPost({ backup, mode: strategy, revision: preview.revision })));
     } else {
       const result = await updateWorkspace((current) => {
         if (JSON.stringify(current) !== JSON.stringify(preview)) {
@@ -554,6 +567,7 @@ function refreshEntryPreview() {
   const closeFocused = previewContent.contains(focused) && focused.hasAttribute("data-preview-close");
   previewEntry = latest;
   previewContent.innerHTML = entryPreview(latest);
+  loadGameArtwork(previewContent);
   if (status || closeFocused) {
     (previewContent.querySelector(status ? `[data-preview-status="${status}"]:enabled` : "[data-preview-close]") || previewEdit).focus();
   }
@@ -563,6 +577,7 @@ function openEntryPreview(entry, trigger) {
   previewEntry = entry;
   previewTrigger = trigger;
   previewContent.innerHTML = entryPreview(entry);
+  loadGameArtwork(previewContent);
   previewContent.removeAttribute("aria-busy");
   previewEdit.disabled = false;
   setPreviewMessage();
@@ -669,6 +684,7 @@ function openEditor(category, entry, trigger, { original = entry, full = false }
   });
   setFormError();
   editor.showModal();
+  if (simplified) loadGameArtwork(editor);
   (simplified ? fields.querySelector('[data-status][aria-pressed="true"]') : form.elements.title)?.focus();
 }
 
@@ -894,10 +910,28 @@ async function sendToMyAnimeList() {
 }
 
 const integrations = setupIntegrations({
-  api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport,
+  api, importGames, getWorkspace, confirmSteamSync, addCatalogEntry, confirmMalImport,
   getScope: () => scope,
-  hasAnime: (id) => entries.some((entry) => entry.id === id),
-  openManual: (trigger) => openEditor("anime", null, trigger),
+  hasEntry: (id) => entries.some((entry) => entry.id === id),
+  openManual: (category, trigger) => openEditor(category, null, trigger),
+});
+const editCollection = setupCollectionEditor(async change => {
+  const generation = scope;
+  if (mode === "cloud") {
+    const result = await api("/games/collections", jsonPost(change));
+    if (scope !== generation) return;
+    useWorkspace(result);
+  } else {
+    await updateWorkspace(workspace => ({ ...workspace, savedLists: changeCollection(workspace, change) }), { wait: true });
+  }
+  collectionId = change.next ? change.id : "";
+  render();
+}, () => scope);
+main.addEventListener("change", event => {
+  if (!event.target.matches("[data-collection-select]")) return;
+  collectionId = event.target.value;
+  render();
+  main.querySelector("[data-collection-select]")?.focus();
 });
 const animeTools = setupAnimeTools({
   getEntries: () => entries,
@@ -1067,15 +1101,20 @@ document.addEventListener("click", async (event) => {
   if (!button || busy) return;
   const record = entries.find((entry) => entry.id === button.dataset.id);
   switch (button.dataset.action) {
+    case "new-collection":
+    case "edit-collection":
+      editCollection(button.dataset.action === "edit-collection" ? savedLists.find(list => list.id === collectionId) : null,
+        entries.filter(entry => entry.category === "games"), button);
+      break;
     case "add": {
       const page = currentPage();
       const category = button.dataset.category || (page === "dashboard" ? "games" : page);
-      if (mode && category === "anime") integrations.anime(button);
+      if (mode && (category === "anime" || (category === "games" && (page === "games" || button.dataset.category)))) integrations.searchCatalog(category, button);
       else if (mode) openEditor(category, null, button);
       break;
     }
     case "find-anime":
-      integrations.anime(button);
+      integrations.searchCatalog("anime", button);
       break;
     case "import-games":
       integrations.games(button);
@@ -1169,7 +1208,7 @@ window.addEventListener("storage", (event) => {
   }
   if (mode === "browser" && (event.key === deviceWorkspace.key || event.key === null)) {
     try {
-      entries = deviceWorkspace.read().entries;
+      useWorkspace(deviceWorkspace.read());
       render();
     } catch (error) {
       notify(error.message);
@@ -1186,7 +1225,7 @@ function changeWorkspace(account) {
   cloudWorkspace = undefined;
   cloudReady = false;
   syncStatus = undefined;
-  entries = [];
+  useWorkspace(null);
   for (const badge of navCounts) badge.hidden = true;
   search.value = "";
   airingResults.clear();
@@ -1217,9 +1256,9 @@ function openCloudWorkspace(account) {
     client: account.client, account: account.userId, project: account.project,
     onChange(workspace, status) {
       if (cloudWorkspace !== repo) return;
-      const changed = cloudReady !== Boolean(workspace) || !sameValue(entries, workspace?.entries ?? [])
+      const changed = cloudReady !== Boolean(workspace) || !sameValue(entries, workspace?.entries ?? []) || !sameValue(savedLists, workspace?.savedLists ?? [])
         || (!workspace && syncStatus?.label !== status.label);
-      entries = workspace?.entries ?? [];
+      useWorkspace(workspace);
       cloudReady = Boolean(workspace);
       syncStatus = status;
       storageLabel.textContent = "Supabase workspace";

@@ -80,6 +80,9 @@ export function steamCoverUrl(id, filename) {
 
 function externalDetails(value, category) {
   if (!value || typeof value.id !== "string") return;
+  if (category === "games" && value.source === "wikidata" && /^[1-9]\d{0,15}$/.test(value.id)) {
+    return { source: "wikidata", id: value.id };
+  }
   if (category === "games" && value.source === "steam" && steamAppIdPattern.test(value.id)) {
     const details = { source: "steam", id: value.id };
     const canonicalId = String(Number(value.id));

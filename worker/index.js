@@ -10,7 +10,8 @@ import { json, readJson, RequestError } from "./http.js";
 import { malCallbackToken, malRoute } from "./mal.js";
 import { actOnProject, editProject } from "./projects.js";
 import { syncSteam } from "./steam-sync.js";
-import { importWorkspace, readWorkspace, restoreEntry } from "./workspace.js";
+import { importWorkspace, readWorkspace, restoreEntry, writeWorkspace } from "./workspace.js";
+import { changeCollection } from "../public/game-collections.js";
 
 async function entriesRoute(request, env, id) {
   if (request.method === "GET" && !id) {
@@ -128,6 +129,18 @@ export default {
       if (env.DB && !owner) throw new RequestError(403, "This account does not have access to the original D1 workspace.");
       const entries = /^\/api\/entries(?:\/([a-z0-9-]{1,64}))?$/.exec(url.pathname);
       if (entries) return await entriesRoute(request, env, entries[1]);
+      if (url.pathname === "/api/games/collections" && method === "POST") {
+        if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");
+        const change = await readJson(request, 1000000);
+        const workspace = await readWorkspace(env.DB);
+        let lists;
+        try { lists = changeCollection(workspace, change || {}); }
+        catch (error) { throw new RequestError(400, error.message); }
+        await writeWorkspace(env.DB, workspace.revision, [
+          env.DB.prepare("UPDATE workspace SET saved_lists = ? WHERE id = 1").bind(JSON.stringify(lists)),
+        ], "The workspace changed. Reopen the collection and try again.");
+        return json(await readWorkspace(env.DB));
+      }
       const project = /^\/api\/projects\/([a-z0-9-]{1,64})\/action$/.exec(url.pathname);
       if (project && method === "POST") {
         if (!env.DB) throw new RequestError(503, "Cloud storage is unavailable.");

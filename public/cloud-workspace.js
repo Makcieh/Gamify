@@ -17,6 +17,9 @@ function catalogId(row, source, id) {
 function toEntry(table, row) {
   const entry = { id: row.legacy_id || row.id, category: table, title: row.title, status: row.status, notes: row.notes, tags: row.tags };
   if (row.art) entry.art = row.art;
+  if (table === "games" && /^wikidata-[1-9]\d{0,15}$/.test(entry.id)) {
+    entry.external = { source: "wikidata", id: entry.id.slice(9) };
+  }
   const source = table === "games" ? (row.steam_app_id ? "steam" : row.playnite_id ? "playnite" : null)
     : table === "anime" && row.mal_id ? "mal" : null;
   if (source) {

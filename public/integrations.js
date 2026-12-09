@@ -1,11 +1,12 @@
 import { externalEntryId } from "./entries.js";
+import { loadGameArtwork, searchGames } from "./game-catalog.js";
 import { icon } from "./icons.js";
 import { parsePlaynite } from "./import-data.js";
 import { prepareMalImport, readMalExport } from "./mal-import.js";
 import { prepareSteamSync } from "./steam-sync.js";
-import { escapeHtml } from "./views.js";
+import { artwork, escapeHtml } from "./views.js";
 
-export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addAnime, confirmMalImport, hasAnime, openManual, getScope }) {
+export function setupIntegrations({ api, importGames, getWorkspace, confirmSteamSync, addCatalogEntry, confirmMalImport, hasEntry, openManual, getScope }) {
   const dialog = document.querySelector("#integration");
   const title = document.querySelector("#integration-title");
   const content = document.querySelector("#integration-content");
@@ -13,6 +14,7 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
   let trigger;
   let pending = false;
   let results = [];
+  let catalog;
   let steamPreview;
   let malPreview;
 
@@ -99,31 +101,34 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
     review.querySelector(changes ? "[data-int-action=steam-confirm]" : "[data-int-action=steam-cancel]").focus();
   }
 
-  function anime(source) {
+  function searchCatalog(category, source) {
+    catalog = category;
+    const game = category === "games";
     results = [];
-    show("Add a show", `
-      <form id="anime-search" class="integration-search">
-        <label for="anime-query">Search the anime catalog</label>
-        <div><input id="anime-query" name="query" type="search" required minlength="2" maxlength="100" placeholder="e.g. Frieren" autofocus>
+    show(game ? "Add a game" : "Add a show", `
+      <form id="catalog-search" class="integration-search">
+        <label for="catalog-query">${game ? "Search games on Wikidata" : "Search the anime catalog"}</label>
+        <div><input id="catalog-query" name="query" type="search" required minlength="2" maxlength="100" placeholder="${game ? "e.g. The Legend of Zelda" : "e.g. Frieren"}" autofocus>
           <button class="button primary" type="submit">Search</button></div>
       </form>
       <div id="anime-results" class="anime-results"></div>
       <button type="button" class="button secondary" data-int-action="manual">Enter manually</button>`, source);
   }
 
-  function animeResults() {
+  function catalogResults() {
     const target = content.querySelector("#anime-results");
     target.innerHTML = results.length ? results.map((item, index) => {
-      const saved = hasAnime(externalEntryId(item.external));
-      const details = [item.format, item.year, item.total ? `${item.total} episodes` : "Episode count unknown"].filter(Boolean).join(" · ");
-      const cover = item.external.cover
+      const saved = hasEntry(externalEntryId(item.external));
+      const details = catalog === "games" ? item.description : [item.format, item.year, item.total ? `${item.total} episodes` : "Episode count unknown"].filter(Boolean).join(" · ");
+      const cover = catalog === "games" ? artwork(item) : item.external.cover
         ? `<img alt="" src="${escapeHtml(item.external.cover)}" referrerpolicy="no-referrer">`
-        : icon("play");
+        : icon(catalog === "games" ? "gamepad" : "play");
       return `<article class="anime-result"><span class="result-cover">${cover}</span>
         <div><strong>${escapeHtml(item.title)}</strong><p>${escapeHtml(details)}</p></div>
-        <button class="button secondary" type="button" data-int-action="select-anime" data-index="${index}"
+        <button class="button secondary" type="button" data-int-action="select-result" data-index="${index}"
           aria-label="Add ${escapeHtml(item.title)}"${saved ? " disabled" : ""}>${saved ? "Added" : "Add"}</button></article>`;
-    }).join("") : "<p>No anime matched that title.</p>";
+    }).join("") : `<p>No ${catalog === "games" ? "games" : "anime"} matched that title.</p>`;
+    if (catalog === "games") loadGameArtwork(target);
     target.querySelector("button:not(:disabled)")?.focus();
   }
 
@@ -197,17 +202,18 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
   dialog.addEventListener("submit", (event) => {
     event.preventDefault();
     const data = new FormData(event.target);
-    if (event.target.id === "anime-search") {
+    if (event.target.id === "catalog-search") {
       const query = data.get("query").trim();
       if (query.length < 2) {
         showMessage("Enter at least two characters to search.", true);
         return;
       }
       void perform(async (active) => {
-        const response = await api(`/anime/search?${new URLSearchParams({ q: query })}`);
+        const found = catalog === "games" ? await searchGames(query)
+          : (await api(`/anime/search?${new URLSearchParams({ q: query })}`)).anime;
         if (!active()) return;
-        results = response.anime;
-        animeResults();
+        results = found;
+        catalogResults();
       }, "Searching…");
     } else if (event.target.id === "steam-import") {
       const account = data.get("account").trim();
@@ -243,6 +249,9 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
   dialog.addEventListener("input", ({ target }) => {
     if (target.id === "steam-account") clearSteamReview();
   });
+  dialog.addEventListener("error", ({ target }) => {
+    if (target.matches("img[data-wikidata-art]")) target.remove();
+  }, true);
   dialog.addEventListener("change", ({ target }) => {
     if (target.type === "file" && target.form?.id === "mal-import") clearMalReview();
   });
@@ -257,7 +266,7 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
       case "manual": {
         const previousTrigger = trigger;
         dialog.close();
-        openManual(previousTrigger);
+        openManual(catalog, previousTrigger);
         break;
       }
       case "steam-cancel":
@@ -314,17 +323,17 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
           if (!malPreview && dialog.open) content.querySelector("#mal-import button").focus();
         });
         break;
-      case "select-anime": {
+      case "select-result": {
         const item = results[Number(button.dataset.index)];
         if (!item) break;
         void perform(async (active) => {
-          await addAnime(item);
+          await addCatalogEntry(item);
           if (!active()) return;
           button.dataset.intAction = "saved";
           button.textContent = "Added";
           button.setAttribute("aria-label", `Added ${item.title}`);
-          showMessage(`Added ${item.title} to your watchlist.`);
-        }, "Adding show…");
+          showMessage(`Added ${item.title} to your ${catalog === "games" ? "game library" : "watchlist"}.`);
+        }, "Adding…");
         break;
       }
       case "connect":
@@ -354,5 +363,5 @@ export function setupIntegrations({ api, importGames, getWorkspace, confirmSteam
     (trigger?.isConnected ? trigger : replacement)?.focus();
   });
 
-  return { games, anime, account };
+  return { games, searchCatalog, account };
 }

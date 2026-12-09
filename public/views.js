@@ -1,5 +1,6 @@
 import { icon } from "./icons.js";
 import { dashboardData } from "./dashboard-data.js";
+import { isCollection } from "./game-collections.js";
 import { isStaleAnime, staleAnimeDays } from "./anime-tracking.js";
 import { artNames, sections, steamAppId, steamArtBase, steamCoverUrl, validDate } from "./entries.js";
 import { isStaleGame, staleGameDays } from "./game-tracking.js";
@@ -42,6 +43,9 @@ function openButton(entry, content, className, label = "") {
 export function artwork(entry) {
   if (artNames.has(entry.art)) return `<img src="/art/${entry.art}.jpg" alt="" draggable="false">`;
   const placeholder = `<span class="art-placeholder" aria-hidden="true">${icon(sections[entry.category].icon)}</span>`;
+  if (entry.external?.source === "wikidata" && /^[1-9]\d{0,15}$/.test(entry.external.id)) {
+    return `${placeholder}<img class="catalog-cover" data-wikidata-art="${entry.external.id}" hidden alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
+  }
   const appId = steamAppId(entry);
   if (appId) {
     const cover = steamCoverUrl(appId, "header.jpg");
@@ -130,6 +134,7 @@ export function entryPreview(entry) {
     : needsBlocker ? "Add a blocker in Edit details to mark this project as blocked." : "";
   return `<div class="entry-preview-cover preview-${category}" data-cover-tint="${coverTint(entry)}">
     ${category === "projects" ? icon("folder") : artwork(entry)}
+    ${entry.external?.source === "wikidata" ? '<a hidden data-art-credit target="_blank" rel="noopener noreferrer">Image credits</a>' : ""}
     <button class="icon-button" type="button" data-preview-close aria-label="Close preview" autofocus>${icon("x")}</button>
   </div>
   <div class="entry-preview-body">
@@ -461,9 +466,12 @@ function listToolbar(category, entries, options, statusControls, resultCount, ex
     </div>`;
 }
 
-export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false, airingResults, expandedCards) {
+export function categoryPage(category, allEntries, savedOptions, filtersExpanded = false, airingResults, expandedCards, savedLists = [], collectionId = "") {
   const details = sections[category];
-  const entries = allEntries.filter((entry) => entry.category === category);
+  const collections = category === "games" ? savedLists.filter(isCollection) : [];
+  const selected = collections.find(list => list.id === collectionId);
+  const members = selected && new Set(selected.gameIds);
+  const entries = allEntries.filter(entry => entry.category === category && (!members || members.has(entry.id)));
   const options = [["all", "All entries"], ...Object.entries(details.statuses)];
   const preferences = normalizeListOptions(category, entries, savedOptions);
   const { status, view, archived } = preferences;
@@ -472,6 +480,7 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
   const visible = sortAndFilterEntries(category, entries, preferences, now);
   let content = count
     ? emptyState("No entries match these filters", details.icon, '<button class="button secondary" type="button" data-clear-list-filters>Clear filters</button>')
+    : selected ? emptyState("This collection is empty", "folder", '<button type="button" class="button secondary" data-action="edit-collection">Choose games</button>')
     : archived ? emptyState("No archived projects", details.icon, "") : emptyCategory(category);
   if (visible.length) {
     content = category === "projects" ? (view === "board" ? projectBoard(visible, now)
@@ -502,6 +511,11 @@ export function categoryPage(category, allEntries, savedOptions, filtersExpanded
     <div class="page-heading category-heading library-heading"><div><h1>${details.label}</h1><p>${pageCopy[category]}</p></div><div class="category-actions">
       ${projectViews}${picker}${integrationButton}${addButton(category, category === "anime" ? "Add a show" : undefined)}
     </div></div>
+    ${category === "games" ? `<div class="collection-tools">
+      <label>Collection <select data-collection-select><option value="">All games</option>${collections.map(list => `<option value="${escapeHtml(list.id)}"${list === selected ? " selected" : ""}>${escapeHtml(list.name)}</option>`).join("")}</select></label>
+      <button type="button" class="button secondary" data-action="new-collection">New collection</button>
+      ${selected ? '<button type="button" class="button secondary" data-action="edit-collection">Edit collection</button>' : ""}
+    </div>` : ""}
     ${listToolbar(category, entries, preferences, statusControls, visible.length, filtersExpanded, count)}
     ${content}`;
 }

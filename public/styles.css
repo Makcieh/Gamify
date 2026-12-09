@@ -449,6 +449,14 @@ dialog::backdrop { background: #090a13c7; backdrop-filter: blur(4px); }
 .entry-preview-actions { display: flex; gap: 10px; padding: 18px var(--preview-gutter); border-top: 1px solid var(--border); background: var(--sidebar); }
 .entry-preview-actions .primary { flex: 1; }
 .entry-preview-actions .secondary { min-width: 78px; }
+.collection-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.collection-tools label { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--muted); }
+.collection-tools select { min-height: 44px; min-width: 0; max-width: min(55vw, 22rem); padding: 0 12px; background: var(--surface-2); color: var(--text); border: 1px solid var(--border-2); border-radius: var(--control-radius); }
+#collection-editor fieldset { margin: 0; border: 0; padding: 0; min-width: 0; }
+.collection-members { max-height: 36vh; overflow-y: auto; }
+#collection-editor .collection-members label { display: flex; flex-direction: row; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; overflow-wrap: anywhere; }
+#collection-editor .collection-members input { width: 18px; min-height: 18px; flex: none; accent-color: var(--accent); }
+.collection-members small, .collection-empty { color: var(--muted); }
 .detail-editor { width: min(600px, calc(100% - 24px)); max-width: 600px; border-radius: 20px; background: var(--surface); border-color: var(--border-2); }
 .detail-editor .dialog-header { border: 0; gap: 16px; padding: 22px clamp(16px, 4vw, 28px) 12px; }
 .detail-editor .editor-heading { flex: 1; min-width: 0; }
@@ -580,6 +588,12 @@ button.entry-tag { cursor: pointer; min-height: 28px; }
 .anime-result p { margin-top: 3px; font-size: 12px; }
 .result-cover { display: grid; place-items: center; width: 39px; height: 52px; overflow: hidden; border-radius: 5px; background: #282c4a; color: var(--accent); }
 .result-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.result-cover > * { grid-area: 1 / 1; }
+.result-cover:has([data-wikidata-art]) { width: 100%; }
+.anime-result:has([data-wikidata-art]) { grid-template-columns: 76px minmax(0, 1fr) auto; }
+.result-cover img[data-wikidata-art], .media-cover img[data-wikidata-art], .entry-preview-cover img[data-wikidata-art],
+.dashboard-thumb img[data-wikidata-art], #editor-thumb img[data-wikidata-art] { object-fit: contain; object-position: center; background: var(--surface-2); }
+.entry-preview-cover [data-art-credit] { position: absolute; bottom: 5px; right: 8px; padding: 3px 8px; border-radius: 8px; background: var(--surface); color: var(--text); font-size: 12px; min-height: 44px; align-content: center; }
 .anime-result .button { min-height: 34px; min-width: 55px; }
 .anime-result .button:disabled { cursor: default; }
 .integration-message { color: var(--accent); padding: 0 17px 16px; line-height: 1.4; overflow-wrap: anywhere; }
